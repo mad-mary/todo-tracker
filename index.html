@@ -20,6 +20,7 @@
                 <button id="weeklyTab" class="tab-btn">포트폴리오</button>
                 <button id="calendarTab" class="tab-btn">매일습관</button>
                 <button id="diaryTab" class="tab-btn">매일생각</button>
+                <button id="timeboxTab" class="tab-btn">타임박스</button>
             </div>
             <div class="date-selector" id="dateSelector">
                 <button id="prevDay" class="nav-btn">&#9664;</button>
@@ -268,6 +269,78 @@
             </div>
         </div>
 
+        <!-- Timebox View -->
+        <div id="timeboxView" class="view-container" style="display:none;">
+            <!-- Date Navigator -->
+            <div class="tb-date-nav">
+                <button class="tb-nav-btn" id="tbPrevDay">&#9664;</button>
+                <div class="tb-date-label-wrap" id="tbDateLabelWrap">
+                    <span class="tb-date-label" id="tbDateLabel">—</span>
+                    <div class="tb-cal-popup" id="tbCalPopup">
+                        <div class="tb-cal-nav-row">
+                            <button class="tb-cal-nav-btn" id="tbCalPrev">&#9664;</button>
+                            <span class="tb-cal-month" id="tbCalMonth"></span>
+                            <button class="tb-cal-nav-btn" id="tbCalNext">&#9654;</button>
+                        </div>
+                        <div class="tb-cal-grid" id="tbCalGrid"></div>
+                    </div>
+                </div>
+                <button class="tb-nav-btn" id="tbNextDay">&#9654;</button>
+                <button class="tb-today-btn" id="tbTodayBtn" style="visibility:hidden;">오늘</button>
+            </div>
+            <!-- Capacity Bar -->
+            <div class="tb-capacity-bar">
+                <div class="tb-cap-block">
+                    <div class="tb-cap-label">총 예상</div>
+                    <div class="tb-cap-value" id="tbCapTotal">—</div>
+                </div>
+                <div class="tb-cap-gauge">
+                    <div class="tb-cap-gauge-meta">
+                        <span class="tb-cap-pct" id="tbCapPct">0%</span>
+                        <span class="tb-cap-warn" id="tbCapWarn">⚠ 초과</span>
+                    </div>
+                    <div class="tb-cap-track"><div class="tb-cap-fill" id="tbCapFill" style="width:0%"></div></div>
+                </div>
+                <div class="tb-cap-avail">
+                    <span class="tb-cap-avail-label">가용</span>
+                    <input class="tb-cap-avail-input" id="tbAvailInput" type="number" min="1" max="16" value="8">
+                    <span class="tb-cap-avail-label">h</span>
+                </div>
+            </div>
+            <!-- Split Pane -->
+            <div class="tb-split-pane">
+                <!-- Left: Task List -->
+                <div class="tb-left-panel">
+                    <div class="tb-date-mode-banner" id="tbDateModeBanner"></div>
+                    <div class="tb-add-area">
+                        <div class="tb-add-row">
+                            <input class="tb-add-input" id="tbTaskInput" placeholder="태스크 추가 (예: 보고서 1h)" autocomplete="off">
+                            <button class="tb-add-btn" id="tbAddBtn">추가</button>
+                        </div>
+                        <div class="tb-time-chips" id="tbChips">
+                            <span class="tb-chip" data-m="15">15m</span>
+                            <span class="tb-chip tb-chip-sel" data-m="30">30m</span>
+                            <span class="tb-chip" data-m="60">1h</span>
+                            <span class="tb-chip" data-m="120">2h</span>
+                            <span class="tb-chip" data-m="240">4h</span>
+                        </div>
+                    </div>
+                    <div class="tb-task-scroll" id="tbTaskScroll"></div>
+                </div>
+                <!-- Right: Timeline -->
+                <div class="tb-right-panel">
+                    <div class="tb-tl-header">
+                        <span class="tb-tl-title">타임라인</span>
+                        <span class="tb-placing-hint" id="tbPlacingHint">슬롯을 클릭해서 배치하세요</span>
+                        <button class="tb-placing-cancel" id="tbPlacingCancel">취소 (Esc)</button>
+                    </div>
+                    <div class="tb-tl-scroll" id="tbTlScroll">
+                        <div class="tb-tl-grid" id="tbTlGrid"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
     </div><!-- /.container -->
 
     <!-- Mobile Bottom Nav -->
@@ -276,6 +349,7 @@
         <button class="mobile-tab-btn" data-view="weekly">포트폴리오</button>
         <button class="mobile-tab-btn" data-view="calendar">매일습관</button>
         <button class="mobile-tab-btn" data-view="diary">매일생각</button>
+        <button class="mobile-tab-btn" data-view="timebox">타임박스</button>
     </nav>
 
     <!-- Diary FAB (position: fixed) -->

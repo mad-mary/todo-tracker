@@ -60,6 +60,15 @@ class TodoTracker {
         this.pfBarChart = null;
         this.pfCatOverrides = JSON.parse(localStorage.getItem('pfCatOverrides') || '{}');
 
+        // Timebox state
+        this.tbCurrentDate  = this.formatDate(new Date());
+        this.tbPlacingId    = null;
+        this.tbDragId       = null;
+        this.tbAvailH       = 8;
+        this.tbSelectedMin  = 30;
+        this.tbCalYear      = new Date().getFullYear();
+        this.tbCalMonth     = new Date().getMonth();
+
         this.initElements();
         this.initEventListeners();
         this.setDateInput();
@@ -227,6 +236,9 @@ class TodoTracker {
         this.syncStatusText = document.getElementById('syncStatusText');
         this.addTodoSection = document.querySelector('.add-todo-section');
         this.streakSummaryEl = document.getElementById('streakSummary');
+        // Timebox elements
+        this.timeboxTab  = document.getElementById('timeboxTab');
+        this.timeboxView = document.getElementById('timeboxView');
     }
 
     initEventListeners() {
@@ -366,6 +378,9 @@ class TodoTracker {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) this.submitDiaryModal();
             if (e.key === 'Escape') this.closeDiaryModal();
         });
+
+        // Timebox tab
+        this.timeboxTab?.addEventListener('click', () => this.switchView('timebox'));
     }
 
     switchView(view) {
@@ -374,6 +389,7 @@ class TodoTracker {
         this.weeklyTab.classList.remove('active');
         this.calendarTab.classList.remove('active');
         this.diaryTab.classList.remove('active');
+        this.timeboxTab?.classList.remove('active');
         document.querySelectorAll('.mobile-tab-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.view === view);
         });
@@ -381,6 +397,7 @@ class TodoTracker {
         this.weeklyView.style.display = 'none';
         this.calendarView.style.display = 'none';
         this.diaryView.style.display = 'none';
+        if (this.timeboxView) this.timeboxView.style.display = 'none';
         this.dateSelector.style.visibility = 'hidden';
 
         if (view === 'daily') {
@@ -399,6 +416,10 @@ class TodoTracker {
             this.diaryTab.classList.add('active');
             this.diaryView.style.display = 'block';
             this.renderDiaryFeed();
+        } else if (view === 'timebox') {
+            this.timeboxTab?.classList.add('active');
+            if (this.timeboxView) this.timeboxView.style.display = 'block';
+            this.tbRender();
         }
     }
 
@@ -2632,6 +2653,484 @@ class TodoTracker {
             document.getElementById('pfFilterAll')?.classList.remove('pf-toggle-active');
             this.pfRenderTaskList(tasks);
         });
+    }
+
+    // ── Timebox ────────────────────────────────────────────────────────────────
+
+    TB_START = 6; TB_END = 23; TB_SLOT_PX = 44;
+    TB_CATS = {
+        delivery:    '#1DB954', stakeholder: '#3B82F6',
+        planning:    '#F59B23', discovery:   '#A855F7',
+        operations:  '#E84040', learning:    '#06B6D4',
+    };
+
+    tbGetTasks()  { return this.todos[this.tbCurrentDate] || []; }
+    tbIsToday()   { return this.tbCurrentDate === this.formatDate(new Date()); }
+    tbIsPast()    { return this.tbCurrentDate < this.formatDate(new Date()); }
+    tbIsFuture()  { return this.tbCurrentDate > this.formatDate(new Date()); }
+
+    tbSave() { this.saveToLocalStorage(); this.syncToGist(); }
+
+    tbMinToStr(m) {
+        if (!m) return '?';
+        if (m < 60) return `${m}m`;
+        const h = Math.floor(m/60), r = m%60;
+        return r ? `${h}h ${r}m` : `${h}h`;
+    }
+    tbCatColor(key) { return this.TB_CATS[key] || '#1DB954'; }
+    tbHexAlpha(hex, a) {
+        const r=parseInt(hex.slice(1,3),16), g=parseInt(hex.slice(3,5),16), b=parseInt(hex.slice(5,7),16);
+        return `rgba(${r},${g},${b},${a})`;
+    }
+    tbSlotToTime(idx) {
+        const t = this.TB_START*60 + idx*30;
+        return `${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;
+    }
+    tbTimeToSlot(str) {
+        const [h,m] = str.split(':').map(Number);
+        return (h - this.TB_START)*2 + (m >= 30 ? 1 : 0);
+    }
+    tbEstToPx(est) { return Math.max((est/30)*this.TB_SLOT_PX, this.TB_SLOT_PX*0.6); }
+    tbParseTime(text) {
+        let m = 0;
+        const hm = text.match(/(\d+)\s*h/i), mm = text.match(/(\d+)\s*m(?!o)/i);
+        if (hm) m += parseInt(hm[1])*60;
+        if (mm) m += parseInt(mm[1]);
+        return m;
+    }
+    tbStripTime(text) {
+        return text.replace(/\d+\s*h\s*\d*\s*m?|\d+\s*m(?!o)/gi,'').replace(/\s+/g,' ').trim();
+    }
+
+    // ── Render entry ──────────────────────────────────────────────────────────
+    tbRender() {
+        this.tbUpdateDateNav();
+        this.tbUpdateCapacity();
+        this.tbRenderList();
+        this.tbRenderTimeline();
+    }
+
+    // ── Date nav ──────────────────────────────────────────────────────────────
+    tbGoToDate(key) {
+        if (this.tbPlacingId) this.tbCancelPlacing();
+        this.tbCurrentDate = key;
+        this.tbRender();
+        if (this.tbIsToday()) this.tbScrollToNow();
+        else document.getElementById('tbTlScroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    tbUpdateDateNav() {
+        const d = new Date(this.tbCurrentDate + 'T00:00:00');
+        const DOW = ['일','월','화','수','목','금','토'];
+        const label = `${d.getFullYear()}.${String(d.getMonth()+1).padStart(2,'0')}.${String(d.getDate()).padStart(2,'0')} (${DOW[d.getDay()]})`;
+        const el = document.getElementById('tbDateLabel');
+        if (el) el.textContent = label;
+        const todayBtn = document.getElementById('tbTodayBtn');
+        if (todayBtn) todayBtn.style.visibility = this.tbIsToday() ? 'hidden' : 'visible';
+
+        const banner = document.getElementById('tbDateModeBanner');
+        if (banner) {
+            banner.className = 'tb-date-mode-banner';
+            if (this.tbIsPast())   { banner.classList.add('past');   banner.textContent = '📂 과거 기록'; }
+            if (this.tbIsFuture()) { banner.classList.add('future'); banner.textContent = '📅 미래 계획'; }
+        }
+    }
+
+    tbScrollToNow() {
+        const now = new Date();
+        const h = now.getHours(), m = now.getMinutes();
+        if (h < this.TB_START || h >= this.TB_END) return;
+        const topPx = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
+        setTimeout(() => {
+            document.getElementById('tbTlScroll')?.scrollTo({ top: Math.max(0, topPx-120), behavior: 'smooth' });
+        }, 80);
+    }
+
+    // ── Calendar popup ────────────────────────────────────────────────────────
+    tbOpenCalPopup() {
+        const d = new Date(this.tbCurrentDate + 'T00:00:00');
+        this.tbCalYear = d.getFullYear(); this.tbCalMonth = d.getMonth();
+        this.tbRenderCalPopup();
+        document.getElementById('tbCalPopup')?.classList.add('open');
+    }
+    tbCloseCalPopup() { document.getElementById('tbCalPopup')?.classList.remove('open'); }
+
+    tbRenderCalPopup() {
+        const today = this.formatDate(new Date());
+        const lbl = document.getElementById('tbCalMonth');
+        if (lbl) lbl.textContent = `${this.tbCalYear}.${String(this.tbCalMonth+1).padStart(2,'0')}`;
+        const grid = document.getElementById('tbCalGrid');
+        if (!grid) return;
+        const DOWS = ['일','월','화','수','목','금','토'];
+        let html = DOWS.map(d => `<div class="tb-cal-dow">${d}</div>`).join('');
+        const first = new Date(this.tbCalYear, this.tbCalMonth, 1).getDay();
+        const days  = new Date(this.tbCalYear, this.tbCalMonth+1, 0).getDate();
+        for (let i=0; i<first; i++) html += `<div class="tb-cal-empty"></div>`;
+        for (let d=1; d<=days; d++) {
+            const key = `${this.tbCalYear}-${String(this.tbCalMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+            const sel  = key === this.tbCurrentDate;
+            const isT  = key === today;
+            const has  = this.todos[key]?.length > 0;
+            let cls = 'tb-cal-day';
+            if (sel) cls += ' tb-cal-selected';
+            else if (isT) cls += ' tb-cal-today';
+            if (has) cls += ' tb-cal-has-data';
+            html += `<div class="${cls}" data-key="${key}">${d}</div>`;
+        }
+        grid.innerHTML = html;
+        grid.querySelectorAll('[data-key]').forEach(el => {
+            el.addEventListener('click', () => { this.tbGoToDate(el.dataset.key); this.tbCloseCalPopup(); });
+        });
+    }
+
+    tbInitCalEvents() {
+        const wrap = document.getElementById('tbDateLabelWrap');
+        if (!wrap || wrap._tbBound) return;
+        wrap._tbBound = true;
+        wrap.addEventListener('click', e => {
+            if (e.target.closest('.tb-cal-popup')) return;
+            const popup = document.getElementById('tbCalPopup');
+            popup?.classList.contains('open') ? this.tbCloseCalPopup() : this.tbOpenCalPopup();
+        });
+        document.getElementById('tbCalPrev')?.addEventListener('click', e => {
+            e.stopPropagation();
+            this.tbCalMonth--; if (this.tbCalMonth < 0) { this.tbCalMonth = 11; this.tbCalYear--; }
+            this.tbRenderCalPopup();
+        });
+        document.getElementById('tbCalNext')?.addEventListener('click', e => {
+            e.stopPropagation();
+            this.tbCalMonth++; if (this.tbCalMonth > 11) { this.tbCalMonth = 0; this.tbCalYear++; }
+            this.tbRenderCalPopup();
+        });
+        document.getElementById('tbPrevDay')?.addEventListener('click', () => {
+            const d = new Date(this.tbCurrentDate + 'T00:00:00'); d.setDate(d.getDate()-1);
+            this.tbGoToDate(this.formatDate(d));
+        });
+        document.getElementById('tbNextDay')?.addEventListener('click', () => {
+            const d = new Date(this.tbCurrentDate + 'T00:00:00'); d.setDate(d.getDate()+1);
+            this.tbGoToDate(this.formatDate(d));
+        });
+        document.getElementById('tbTodayBtn')?.addEventListener('click', () => {
+            this.tbGoToDate(this.formatDate(new Date()));
+        });
+        document.getElementById('tbAvailInput')?.addEventListener('change', e => {
+            this.tbAvailH = Math.max(1, Math.min(16, parseInt(e.target.value)||8));
+            e.target.value = this.tbAvailH;
+            this.tbUpdateCapacity();
+        });
+        document.getElementById('tbChips')?.addEventListener('click', e => {
+            const chip = e.target.closest('.tb-chip');
+            if (!chip) return;
+            document.querySelectorAll('.tb-chip').forEach(c => c.classList.remove('tb-chip-sel'));
+            chip.classList.add('tb-chip-sel');
+            this.tbSelectedMin = parseInt(chip.dataset.m);
+        });
+        document.getElementById('tbAddBtn')?.addEventListener('click', () => this.tbAddTask());
+        document.getElementById('tbTaskInput')?.addEventListener('keydown', e => {
+            if (e.key === 'Enter') this.tbAddTask();
+        });
+        document.getElementById('tbPlacingCancel')?.addEventListener('click', () => this.tbCancelPlacing());
+        document.addEventListener('keydown', e => {
+            if (this.currentView !== 'timebox') return;
+            if (e.key === 'Escape') {
+                if (this.tbPlacingId) this.tbCancelPlacing();
+                else this.tbCloseCalPopup();
+            }
+            if (!e.target.matches('input,textarea')) {
+                if (e.key === 'ArrowLeft') { const d=new Date(this.tbCurrentDate+'T00:00:00'); d.setDate(d.getDate()-1); this.tbGoToDate(this.formatDate(d)); }
+                if (e.key === 'ArrowRight') { const d=new Date(this.tbCurrentDate+'T00:00:00'); d.setDate(d.getDate()+1); this.tbGoToDate(this.formatDate(d)); }
+            }
+        }, { once: false });
+        document.addEventListener('click', e => {
+            if (!e.target.closest('#tbDateLabelWrap')) this.tbCloseCalPopup();
+        });
+    }
+
+    // ── Capacity ──────────────────────────────────────────────────────────────
+    tbUpdateCapacity() {
+        const tasks = this.tbGetTasks();
+        const total = tasks.reduce((s,t) => s+(t.estimatedMinutes||0), 0);
+        const avail = this.tbAvailH * 60;
+        const pct   = total / avail;
+        const capEl = document.getElementById('tbCapTotal');
+        if (capEl) capEl.innerHTML = `${this.tbMinToStr(total)} <span class="tb-muted">/ ${this.tbAvailH}h</span>`;
+        const pctEl = document.getElementById('tbCapPct');
+        if (pctEl) pctEl.textContent = Math.round(pct*100) + '%';
+        const fill = document.getElementById('tbCapFill');
+        if (fill) { fill.style.width = Math.min(pct*100,100)+'%'; fill.classList.toggle('over', total > avail); }
+        document.getElementById('tbCapWarn')?.classList.toggle('show', total > avail);
+    }
+
+    // ── Task list ─────────────────────────────────────────────────────────────
+    tbRenderList() {
+        this.tbInitCalEvents();
+        const tasks = this.tbGetTasks();
+        const scheduled   = tasks.filter(t => t.scheduledAt);
+        const unscheduled = tasks.filter(t => !t.scheduledAt);
+        let html = '';
+
+        if (unscheduled.length > 0) {
+            html += `<div class="tb-section-hdr">미배치 <span class="tb-section-count">${unscheduled.length}</span></div>`;
+            html += unscheduled.map(t => this.tbTaskHTML(t)).join('');
+        }
+        if (scheduled.length > 0) {
+            html += `<div class="tb-section-hdr">배치됨 <span class="tb-section-count">${scheduled.length}</span></div>`;
+            html += [...scheduled].sort((a,b) => a.scheduledAt.localeCompare(b.scheduledAt)).map(t => this.tbTaskHTML(t)).join('');
+        }
+        if (tasks.length === 0) {
+            html = `<div style="padding:28px 14px;text-align:center;color:var(--text-faint);font-size:12px;">${this.tbIsFuture()?'미래 계획을 추가하세요':'태스크를 추가하세요'}</div>`;
+        }
+
+        // Backlog (오늘·미래만)
+        if (!this.tbIsPast()) {
+            const backlog = this.tbGetBacklog();
+            if (backlog.length > 0) {
+                html += `<div class="tb-section-hdr" style="margin-top:6px;border-top:1px solid var(--border);padding-top:10px;">백로그 <span class="tb-section-count">${backlog.length}</span><span style="font-size:10px;color:var(--text-faint);font-weight:400;margin-left:4px;">미완료 이월</span></div>`;
+                html += backlog.map(b => this.tbBacklogHTML(b)).join('');
+            }
+        }
+
+        const scroll = document.getElementById('tbTaskScroll');
+        if (scroll) { scroll.innerHTML = html; this.tbBindListEvents(); }
+    }
+
+    tbTaskHTML(t) {
+        const color = this.tbCatColor(t.pfCategory || 'delivery');
+        const isPlacing = this.tbPlacingId === t.id;
+        const timeBadge = t.scheduledAt ? `<span class="tb-badge tb-badge-time">${t.scheduledAt}</span>` : '';
+        const estBadge  = t.estimatedMinutes ? `<span class="tb-badge tb-badge-est">${this.tbMinToStr(t.estimatedMinutes)}</span>` : '';
+        const placeIcon = t.scheduledAt ? '↔' : '▶';
+        return `<div class="tb-task-item${isPlacing?' tb-placing-hl':''}" draggable="true" data-id="${t.id}">
+          <div class="tb-task-check${t.completed?' done':''}" data-check="${t.id}"></div>
+          <div class="tb-cat-dot" style="background:${color}"></div>
+          <span class="tb-task-text${t.completed?' done':''}" title="${t.text}">${t.text}</span>
+          <div class="tb-badges">${timeBadge}${estBadge}</div>
+          <button class="tb-place-btn${isPlacing?' active':''}" data-place="${t.id}">${placeIcon}</button>
+          <button class="tb-del-btn" data-del="${t.id}">×</button>
+        </div>`;
+    }
+
+    tbBacklogHTML(b) {
+        const color = this.tbCatColor(b.pfCategory || 'delivery');
+        const d = new Date(b.fromDate + 'T00:00:00');
+        const ds = `${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
+        return `<div class="tb-backlog-item" data-bl-id="${b.id}" data-bl-date="${b.fromDate}">
+          <div class="tb-cat-dot" style="background:${color}"></div>
+          <span class="tb-backlog-date">${ds}</span>
+          <span class="tb-backlog-text" title="${b.text}">${b.text}</span>
+          ${b.estimatedMinutes ? `<span class="tb-backlog-est">${this.tbMinToStr(b.estimatedMinutes)}</span>` : ''}
+          <button class="tb-backlog-add" data-bl-id="${b.id}" data-bl-date="${b.fromDate}">+</button>
+        </div>`;
+    }
+
+    tbGetBacklog() {
+        const result = [];
+        Object.keys(this.todos).sort().forEach(key => {
+            if (key >= this.tbCurrentDate) return;
+            (this.todos[key] || []).filter(t => !t.completed).forEach(t => {
+                result.push({ ...t, fromDate: key });
+            });
+        });
+        return result.sort((a,b) => b.fromDate.localeCompare(a.fromDate));
+    }
+
+    tbBindListEvents() {
+        document.querySelectorAll('[data-check]').forEach(el => {
+            if (!el.closest('#timeboxView')) return;
+            el.addEventListener('click', e => {
+                const t = this.tbGetTasks().find(x => x.id === +e.currentTarget.dataset.check);
+                if (t) { t.completed = !t.completed; this.tbSave(); this.tbRender(); }
+            });
+        });
+        document.querySelectorAll('[data-del]').forEach(el => {
+            if (!el.closest('#timeboxView')) return;
+            el.addEventListener('click', e => {
+                const id = +e.currentTarget.dataset.del;
+                if (this.todos[this.tbCurrentDate])
+                    this.todos[this.tbCurrentDate] = this.todos[this.tbCurrentDate].filter(x => x.id !== id);
+                if (this.tbPlacingId === id) this.tbCancelPlacing();
+                this.tbSave(); this.tbRender();
+            });
+        });
+        document.querySelectorAll('[data-place]').forEach(el => {
+            if (!el.closest('#timeboxView')) return;
+            el.addEventListener('click', e => {
+                const id = +e.currentTarget.dataset.place;
+                if (this.tbPlacingId === id) { this.tbCancelPlacing(); return; }
+                this.tbPlacingId = id;
+                this.tbUpdatePlacingUI();
+                this.tbRenderTimeline();
+            });
+        });
+        document.querySelectorAll('.tb-task-item[data-id]').forEach(el => {
+            el.addEventListener('dragstart', e => {
+                this.tbDragId = +el.dataset.id;
+                e.dataTransfer.effectAllowed = 'move';
+                setTimeout(() => el.classList.add('tb-dragging'), 0);
+            });
+            el.addEventListener('dragend', () => el.classList.remove('tb-dragging'));
+        });
+        document.querySelectorAll('.tb-backlog-add').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                const id   = +btn.dataset.blId;
+                const date = btn.dataset.blDate;
+                if (!this.todos[date]) return;
+                const idx = this.todos[date].findIndex(x => x.id === id);
+                if (idx === -1) return;
+                const [task] = this.todos[date].splice(idx, 1);
+                task.scheduledAt = null;
+                if (!this.todos[this.tbCurrentDate]) this.todos[this.tbCurrentDate] = [];
+                this.todos[this.tbCurrentDate].push(task);
+                this.tbSave(); this.tbRender();
+            });
+        });
+    }
+
+    // ── Placing mode ──────────────────────────────────────────────────────────
+    tbUpdatePlacingUI() {
+        const show = this.tbPlacingId !== null;
+        document.getElementById('tbPlacingHint')?.classList.toggle('show', show);
+        document.getElementById('tbPlacingCancel')?.classList.toggle('show', show);
+    }
+    tbCancelPlacing() {
+        this.tbPlacingId = null;
+        this.tbUpdatePlacingUI();
+        this.tbRenderTimeline();
+        this.tbRenderList();
+    }
+
+    // ── Timeline ──────────────────────────────────────────────────────────────
+    tbRenderTimeline() {
+        const grid  = document.getElementById('tbTlGrid');
+        if (!grid) return;
+        const tasks = this.tbGetTasks();
+        const SLOTS = (this.TB_END - this.TB_START) * 2;
+        const now   = new Date();
+
+        let html = '';
+        for (let i=0; i<SLOTS; i++) {
+            const time   = this.tbSlotToTime(i);
+            const isHour = i%2===0;
+            let slotCls  = 'tb-tl-slot' + (isHour?' hour':'');
+            if (this.tbPlacingId) slotCls += ' place-ready';
+            if (this.tbIsPast()) {
+                slotCls += ' passed';
+            } else if (this.tbIsToday()) {
+                const sh = this.TB_START + Math.floor(i/2), sm = i%2===0 ? 0 : 30;
+                if (sh < now.getHours() || (sh===now.getHours() && sm < now.getMinutes()))
+                    slotCls += ' passed';
+            }
+            html += `<div class="tb-tl-label">${isHour?time:''}</div>
+                     <div class="${slotCls}" data-slot="${i}" data-time="${time}"></div>`;
+        }
+        grid.innerHTML = html;
+        grid.style.position = 'relative';
+
+        // Slot events
+        grid.querySelectorAll('.tb-tl-slot').forEach(slot => {
+            slot.addEventListener('click', () => {
+                if (!this.tbPlacingId) return;
+                const t = this.tbGetTasks().find(x => x.id === this.tbPlacingId);
+                if (t) { t.scheduledAt = slot.dataset.time; this.tbSave(); this.tbCancelPlacing(); this.tbRender(); }
+            });
+            slot.addEventListener('dragover', e => { e.preventDefault(); slot.classList.add('drag-over'); });
+            slot.addEventListener('dragleave', () => slot.classList.remove('drag-over'));
+            slot.addEventListener('drop', e => {
+                e.preventDefault(); slot.classList.remove('drag-over');
+                if (this.tbDragId !== null) {
+                    const t = this.tbGetTasks().find(x => x.id === this.tbDragId);
+                    if (t) { t.scheduledAt = slot.dataset.time; this.tbSave(); this.tbRender(); }
+                    this.tbDragId = null;
+                }
+            });
+        });
+
+        // Task blocks
+        const scheduled = tasks.filter(t => t.scheduledAt);
+        if (scheduled.length === 0 && !this.tbPlacingId) {
+            const hint = document.createElement('div');
+            hint.className = 'tb-empty-hint';
+            hint.innerHTML = this.tbIsPast()
+                ? '<strong>이 날은 타임박스 기록이 없어요</strong>'
+                : '<strong>타임라인이 비어있어요</strong>▶ 버튼을 누르거나 드래그해서 배치하세요';
+            grid.appendChild(hint);
+        }
+
+        scheduled.forEach(t => {
+            const color   = this.tbCatColor(t.pfCategory || 'delivery');
+            const slotIdx = this.tbTimeToSlot(t.scheduledAt);
+            const topPx   = slotIdx * this.TB_SLOT_PX;
+            const hPx     = this.tbEstToPx(t.estimatedMinutes || 30);
+
+            const block = document.createElement('div');
+            block.className = `tb-block${t.completed?' done':''}`;
+            block.dataset.id = t.id;
+            block.draggable = true;
+            block.style.cssText = `top:${topPx}px;height:${hPx}px;background:${this.tbHexAlpha(color,t.completed?0.08:0.15)};border-left-color:${color};color:${color};left:calc(48px + 4px);right:4px;position:absolute;`;
+            block.innerHTML = `<div class="tb-block-name">${t.completed?'✓ ':''}${t.text}</div>
+              <div class="tb-block-meta">${t.scheduledAt} · ${this.tbMinToStr(t.estimatedMinutes||30)}</div>
+              <button class="tb-block-rm" data-id="${t.id}">×</button>`;
+
+            block.addEventListener('click', e => {
+                if (e.target.classList.contains('tb-block-rm')) return;
+                grid.querySelectorAll('.tb-block').forEach(b => b.classList.remove('selected'));
+                block.classList.add('selected');
+                const item = document.querySelector(`#timeboxView .tb-task-item[data-id="${t.id}"]`);
+                if (item) {
+                    item.style.background = 'rgba(29,185,84,.12)';
+                    item.scrollIntoView({ block:'nearest', behavior:'smooth' });
+                    setTimeout(() => { item.style.background = ''; }, 1200);
+                }
+            });
+            block.addEventListener('dragstart', e => {
+                this.tbDragId = t.id;
+                e.dataTransfer.effectAllowed = 'move';
+                setTimeout(() => block.classList.add('dragging'), 0);
+            });
+            block.addEventListener('dragend', () => block.classList.remove('dragging'));
+            block.querySelector('.tb-block-rm').addEventListener('click', e => {
+                e.stopPropagation();
+                const task = this.tbGetTasks().find(x => x.id === +e.currentTarget.dataset.id);
+                if (task) { task.scheduledAt = null; this.tbSave(); this.tbRender(); }
+            });
+            grid.appendChild(block);
+        });
+
+        if (this.tbIsToday()) this.tbDrawNowLine(grid);
+    }
+
+    tbDrawNowLine(grid) {
+        const now = new Date();
+        const h = now.getHours(), m = now.getMinutes();
+        if (h < this.TB_START || h >= this.TB_END) return;
+        const topPx = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
+        const line = document.createElement('div');
+        line.className = 'tb-now-line';
+        line.style.cssText = `top:${topPx}px;left:48px;position:absolute;`;
+        grid.appendChild(line);
+    }
+
+    // ── Add task ──────────────────────────────────────────────────────────────
+    tbAddTask() {
+        const input = document.getElementById('tbTaskInput');
+        if (!input) return;
+        let text = input.value.trim();
+        if (!text) return;
+        const parsed = this.tbParseTime(text);
+        const est = parsed > 0 ? parsed : this.tbSelectedMin;
+        if (parsed > 0) text = this.tbStripTime(text);
+        if (!text) return;
+        if (!this.todos[this.tbCurrentDate]) this.todos[this.tbCurrentDate] = [];
+        const id = Date.now();
+        this.todos[this.tbCurrentDate].push({
+            id, text, completed: false, date: this.tbCurrentDate,
+            tags: [], priority: 0, pfCategory: 'delivery',
+            estimatedMinutes: est, scheduledAt: null,
+        });
+        input.value = '';
+        this.tbSave();
+        this.tbRender();
     }
 }
 
