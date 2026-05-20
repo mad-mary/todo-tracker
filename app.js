@@ -3341,8 +3341,15 @@ class TodoTracker {
         const now = new Date();
         const h = now.getHours(), m = now.getMinutes();
         if (h < this.TB_START || h >= this.TB_END) return;
-        const topPx  = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
+        const topPx   = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
+        const slotTop = Math.floor(topPx / this.TB_SLOT_PX) * this.TB_SLOT_PX;
         const timeStr = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+
+        const highlight = document.createElement('div');
+        highlight.className = 'tb-now-slot-highlight';
+        highlight.style.cssText = `top:${slotTop}px;height:${this.TB_SLOT_PX}px;`;
+        grid.appendChild(highlight);
+
         const line = document.createElement('div');
         line.className = 'tb-now-line';
         line.style.cssText = `top:${topPx}px;left:48px;position:absolute;`;
