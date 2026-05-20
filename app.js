@@ -405,6 +405,7 @@ class TodoTracker {
             this.dailyTab.classList.add('active');
             this.dailyView.style.display = 'block';
             this.dateSelector.style.visibility = 'visible';
+            this.renderTbDailySummary();
         } else if (view === 'weekly') {
             this.weeklyTab.classList.add('active');
             this.weeklyView.style.display = 'block';
@@ -2064,6 +2065,13 @@ class TodoTracker {
         deleteBtn.onclick = () => this.deleteTodo(todo.id);
 
         header.appendChild(textWrapper);
+        if (!todo.completed) {
+            const tbBadge = document.createElement('span');
+            tbBadge.className = 'tb-schedule-badge' + (todo.scheduledAt ? '' : ' unscheduled');
+            tbBadge.textContent = todo.scheduledAt ? `⏱ ${todo.scheduledAt}` : '⏱ 배치';
+            tbBadge.onclick = e => { e.stopPropagation(); this.tbStartPlacingFromDaily(todo.id); };
+            header.appendChild(tbBadge);
+        }
         header.appendChild(editBtn);
         header.appendChild(deleteBtn);
 
@@ -2245,6 +2253,40 @@ class TodoTracker {
         this.updateStats();
         this.renderBacklog();
         this.renderDiary();
+        this.renderTbDailySummary();
+    }
+
+    renderTbDailySummary() {
+        const bar = document.getElementById('tbDailySummaryBar');
+        if (!bar) return;
+        const todos = this.getCurrentDateTodos();
+        const active = todos.filter(t => !t.completed);
+        if (!active.length) { bar.innerHTML = ''; return; }
+        const scheduled   = active.filter(t => t.scheduledAt);
+        const unscheduled = active.filter(t => !t.scheduledAt);
+        const scheduledMin = scheduled.reduce((s,t) => s+(t.estimatedMinutes||0), 0);
+        const totalMin     = active.reduce((s,t)   => s+(t.estimatedMinutes||0), 0);
+        const pct = totalMin > 0 ? Math.min(scheduledMin / totalMin * 100, 100) : 0;
+        bar.innerHTML = `<div class="tb-daily-summ-inner">
+            <span class="tb-daily-summ-label">타임박스</span>
+            <div class="tb-daily-summ-gauge"><div class="tb-daily-summ-fill" style="width:${pct}%"></div></div>
+            <span class="tb-daily-summ-stat">${this.tbMinToStr(scheduledMin) || '0m'} 배치</span>
+            ${unscheduled.length
+                ? `<button class="tb-daily-summ-link" id="tbGoTimebox">미배치 ${unscheduled.length}개 →</button>`
+                : `<span class="tb-daily-summ-all">모두 배치됨 ✓</span>`}
+        </div>`;
+        document.getElementById('tbGoTimebox')?.addEventListener('click', () => {
+            this.tbCurrentDate = this.currentDate;
+            this.switchView('timebox');
+        });
+    }
+
+    tbStartPlacingFromDaily(todoId) {
+        this.tbCurrentDate = this.currentDate;
+        this.tbPlacingId   = todoId;
+        this.switchView('timebox');
+        if (this.tbIsToday()) this.tbScrollToNow();
+        else document.getElementById('tbTlScroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     getWeekDates() {
@@ -3299,10 +3341,12 @@ class TodoTracker {
         const now = new Date();
         const h = now.getHours(), m = now.getMinutes();
         if (h < this.TB_START || h >= this.TB_END) return;
-        const topPx = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
+        const topPx  = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
+        const timeStr = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
         const line = document.createElement('div');
         line.className = 'tb-now-line';
         line.style.cssText = `top:${topPx}px;left:48px;position:absolute;`;
+        line.innerHTML = `<span class="tb-now-time">${timeStr}</span>`;
         grid.appendChild(line);
     }
 

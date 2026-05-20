@@ -3500,6 +3500,36 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .tb-block:hover .tb-block-rm { opacity: 1; }
 .tb-block-rm:hover { color: var(--red); }
 
+/* Timebox badge on daily todo items */
+.tb-schedule-badge {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;
+    padding: 2px 7px; border-radius: var(--radius-pill); cursor: pointer; user-select: none;
+    white-space: nowrap; flex-shrink: 0; transition: all .12s;
+    background: rgba(59,130,246,.12); color: #60a5fa; border: 1px solid rgba(59,130,246,.2);
+}
+.tb-schedule-badge:hover { background: rgba(59,130,246,.22); }
+.tb-schedule-badge.unscheduled {
+    background: transparent; color: var(--text-faint); border-color: var(--border);
+}
+.tb-schedule-badge.unscheduled:hover { border-color: var(--green); color: var(--green); background: rgba(29,185,84,.08); }
+
+/* Daily timebox summary bar */
+.tb-daily-summary-bar { flex-shrink: 0; }
+.tb-daily-summ-inner {
+    display: flex; align-items: center; gap: 8px; padding: 8px 0 10px;
+    border-bottom: 1px solid var(--border);
+}
+.tb-daily-summ-label { font-size: 10px; font-weight: 700; color: var(--text-faint); white-space: nowrap; text-transform: uppercase; letter-spacing: .5px; }
+.tb-daily-summ-gauge { flex: 1; height: 3px; background: var(--surface-alt); border-radius: 4px; overflow: hidden; }
+.tb-daily-summ-fill { height: 100%; background: var(--green); border-radius: 4px; transition: width .3s; }
+.tb-daily-summ-stat { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.tb-daily-summ-link {
+    background: none; border: none; cursor: pointer; padding: 0;
+    font-size: 11px; color: var(--blue); transition: color .12s; white-space: nowrap; font-family: inherit;
+}
+.tb-daily-summ-link:hover { color: #93c5fd; }
+.tb-daily-summ-all { font-size: 11px; color: var(--green); white-space: nowrap; }
+
 /* Now line */
 .tb-now-line {
     position: absolute; left: 0; right: 0; height: 2px;
@@ -3508,6 +3538,12 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .tb-now-line::before {
     content: ''; position: absolute; left: 0; top: -4px;
     width: 10px; height: 10px; border-radius: 50%; background: var(--red);
+}
+/* Current time label on now line */
+.tb-now-time {
+    position: absolute; right: 100%; top: -8px; padding-right: 5px;
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; font-weight: 700;
+    color: var(--red); white-space: nowrap; line-height: 1;
 }
 
 /* Empty hint */
