@@ -2785,7 +2785,9 @@ class TodoTracker {
         if (h < this.TB_START || h >= this.TB_END) return;
         const topPx = ((h - this.TB_START)*60 + m)/30 * this.TB_SLOT_PX;
         setTimeout(() => {
-            document.getElementById('tbTlScroll')?.scrollTo({ top: Math.max(0, topPx-120), behavior: 'smooth' });
+            const el = document.getElementById('tbTlScroll');
+            if (!el) return;
+            el.scrollTo({ top: Math.max(0, topPx - el.clientHeight / 2), behavior: 'smooth' });
         }, 80);
     }
 
