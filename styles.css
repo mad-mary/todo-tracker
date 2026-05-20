@@ -3225,12 +3225,23 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .tb-badge-est { background: var(--surface-alt); color: var(--text-faint); }
 .tb-badge-est-edit { cursor: pointer; transition: background .12s, color .12s; }
 .tb-badge-est-edit:hover { background: var(--surface-hover); color: var(--text-muted); }
-.tb-badge-est-empty { color: var(--text-faint); opacity: .5; }
-.tb-est-input {
-    width: 52px; background: transparent; border: none; outline: none;
-    font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600;
-    color: var(--green); caret-color: var(--green); padding: 0;
+.tb-badge-est-empty { opacity: .5; }
+.tb-est-picker {
+    position: fixed; z-index: 9999;
+    background: var(--surface-alt); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 6px;
+    display: flex; flex-wrap: wrap; gap: 4px; max-width: 180px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.45);
 }
+.tb-est-opt {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700;
+    padding: 3px 8px; border-radius: var(--radius-pill);
+    border: 1px solid var(--border); cursor: pointer;
+    color: var(--text-faint); background: transparent;
+    transition: all .1s; user-select: none;
+}
+.tb-est-opt:hover { border-color: var(--text-muted); color: var(--text-muted); }
+.tb-est-opt.sel { background: rgba(29,185,84,.12); border-color: var(--green); color: var(--green); }
 .tb-badge-time { background: rgba(59,130,246,.15); color: #60a5fa; }
 .tb-place-btn {
     width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border);

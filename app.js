@@ -2975,7 +2975,7 @@ class TodoTracker {
             if (!el.closest('#timeboxView')) return;
             el.addEventListener('click', e => {
                 e.stopPropagation();
-                this.tbInlineEditEst(el, +el.dataset.editEst);
+                this.tbShowEstPicker(el, +el.dataset.editEst);
             });
         });
         document.querySelectorAll('.tb-backlog-add').forEach(btn => {
@@ -2995,39 +2995,44 @@ class TodoTracker {
         });
     }
 
-    tbInlineEditEst(badge, id) {
-        if (badge.querySelector('.tb-est-input')) return;
+    tbShowEstPicker(badge, id) {
+        document.querySelector('.tb-est-picker')?.remove();
         const t = this.tbGetTasks().find(x => x.id === id);
         if (!t) return;
 
-        const orig = badge.textContent;
-        badge.textContent = '';
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.className = 'tb-est-input';
-        input.value = t.estimatedMinutes ? this.tbMinToStr(t.estimatedMinutes) : '';
-        input.placeholder = '30m, 1h';
-        badge.appendChild(input);
-        input.focus();
-        input.select();
+        const OPTIONS = [
+            { m: 15, label: '15m' }, { m: 30, label: '30m' }, { m: 45, label: '45m' },
+            { m: 60, label: '1h' },  { m: 90, label: '1.5h' }, { m: 120, label: '2h' },
+            { m: 180, label: '3h' }, { m: 240, label: '4h' },
+        ];
+        const picker = document.createElement('div');
+        picker.className = 'tb-est-picker';
+        picker.innerHTML = OPTIONS.map(o =>
+            `<span class="tb-est-opt${t.estimatedMinutes === o.m ? ' sel' : ''}" data-m="${o.m}">${o.label}</span>`
+        ).join('');
+        document.body.appendChild(picker);
 
-        let done = false;
-        const commit = () => {
-            if (done) return; done = true;
-            const parsed = this.tbParseTime(input.value.trim());
-            if (parsed > 0) { t.estimatedMinutes = parsed; this.tbSave(); this.tbRender(); }
-            else badge.textContent = orig;
-        };
-        const cancel = () => {
-            if (done) return; done = true;
-            badge.textContent = orig;
-        };
-        input.addEventListener('keydown', e => {
-            if (e.key === 'Enter')  { e.preventDefault(); commit(); }
-            if (e.key === 'Escape') { e.preventDefault(); cancel(); }
-            e.stopPropagation();
+        const rect = badge.getBoundingClientRect();
+        picker.style.top  = `${rect.bottom + 4}px`;
+        picker.style.left = `${rect.left}px`;
+        requestAnimationFrame(() => {
+            const pr = picker.getBoundingClientRect();
+            if (pr.right > window.innerWidth - 8) picker.style.left = `${window.innerWidth - pr.width - 8}px`;
         });
-        input.addEventListener('blur', commit);
+
+        picker.querySelectorAll('[data-m]').forEach(opt => {
+            opt.addEventListener('click', e => {
+                e.stopPropagation();
+                t.estimatedMinutes = +opt.dataset.m;
+                this.tbSave(); this.tbRender();
+                picker.remove();
+            });
+        });
+
+        const close = e => {
+            if (!picker.contains(e.target)) { picker.remove(); document.removeEventListener('click', close, true); }
+        };
+        setTimeout(() => document.addEventListener('click', close, true), 0);
     }
 
     // ── Placing mode ──────────────────────────────────────────────────────────
