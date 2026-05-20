@@ -311,6 +311,13 @@
             <div class="tb-split-pane">
                 <!-- Left: Task List -->
                 <div class="tb-left-panel">
+                    <div class="tb-left-hdr">
+                        <span class="tb-left-hdr-title">태스크</span>
+                        <button class="tb-settings-btn" id="tbSettingsBtn">
+                            <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style="opacity:.7"><path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492zM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0z"/><path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319zm-2.633.283c.246-.835 1.428-.835 1.674 0l.094.319a1.873 1.873 0 0 0 2.693 1.115l.291-.16c.764-.415 1.6.42 1.184 1.185l-.159.292a1.873 1.873 0 0 0 1.116 2.692l.318.094c.835.246.835 1.428 0 1.674l-.319.094a1.873 1.873 0 0 0-1.115 2.693l.16.291c.415.764-.42 1.6-1.185 1.184l-.291-.159a1.873 1.873 0 0 0-2.693 1.116l-.094.318c-.246.835-1.428.835-1.674 0l-.094-.319a1.873 1.873 0 0 0-2.692-1.115l-.292.16c-.764.415-1.6-.42-1.184-1.185l.159-.291A1.873 1.873 0 0 0 1.945 8.93l-.319-.094c-.835-.246-.835-1.428 0-1.674l.319-.094A1.873 1.873 0 0 0 3.06 4.475l-.16-.292c-.415-.764.42-1.6 1.185-1.184l.292.159a1.873 1.873 0 0 0 2.692-1.115l.094-.319z"/></svg>
+                            설정
+                        </button>
+                    </div>
                     <div class="tb-date-mode-banner" id="tbDateModeBanner"></div>
                     <div class="tb-add-area">
                         <div class="tb-add-row">
@@ -342,6 +349,62 @@
         </div>
 
     </div><!-- /.container -->
+
+    <!-- Timebox Settings Modal -->
+    <div class="tb-settings-overlay" id="tbSettingsOverlay">
+        <div class="tb-settings-modal">
+            <div class="tb-settings-hdr">
+                <span class="tb-settings-title">타임박스 설정</span>
+                <button class="tb-settings-close" id="tbSettingsClose">✕</button>
+            </div>
+            <div class="tb-settings-body">
+                <div class="tb-settings-sec">
+                    <div class="tb-settings-sec-title">작업 불가 시간</div>
+                    <div id="tbBlockedList"></div>
+                </div>
+                <div class="tb-add-blocked-form">
+                    <div class="tb-add-blocked-title">새 작업 불가 시간 추가</div>
+                    <div class="tb-bl-form-row">
+                        <div class="tb-bl-form-col" style="flex:1">
+                            <label>이름</label>
+                            <input type="text" id="tbBlLabel" placeholder="예: 점심시간">
+                        </div>
+                    </div>
+                    <div class="tb-bl-form-row">
+                        <div class="tb-bl-form-col">
+                            <label>시작</label>
+                            <input type="time" id="tbBlStart" value="12:00">
+                        </div>
+                        <div class="tb-bl-form-col">
+                            <label>종료</label>
+                            <input type="time" id="tbBlEnd" value="13:00">
+                        </div>
+                    </div>
+                    <div class="tb-bl-form-col">
+                        <label>적용 요일</label>
+                        <div class="tb-day-toggles" id="tbDayToggles">
+                            <button class="tb-day-toggle" data-dow="0">일</button>
+                            <button class="tb-day-toggle tb-day-on" data-dow="1">월</button>
+                            <button class="tb-day-toggle tb-day-on" data-dow="2">화</button>
+                            <button class="tb-day-toggle tb-day-on" data-dow="3">수</button>
+                            <button class="tb-day-toggle tb-day-on" data-dow="4">목</button>
+                            <button class="tb-day-toggle tb-day-on" data-dow="5">금</button>
+                            <button class="tb-day-toggle" data-dow="6">토</button>
+                        </div>
+                        <div class="tb-day-presets">
+                            <button class="tb-day-preset" data-preset="weekday">평일</button>
+                            <button class="tb-day-preset" data-preset="weekend">주말</button>
+                            <button class="tb-day-preset" data-preset="all">매일</button>
+                        </div>
+                    </div>
+                    <div class="tb-bl-form-actions">
+                        <button class="tb-bl-save-btn" id="tbBlSaveBtn">추가</button>
+                        <button class="tb-bl-reset-btn" id="tbBlResetBtn">초기화</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- Mobile Bottom Nav -->
     <nav class="mobile-bottom-nav" id="mobileBottomNav">

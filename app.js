@@ -68,6 +68,7 @@ class TodoTracker {
         this.tbSelectedMin  = 30;
         this.tbCalYear      = new Date().getFullYear();
         this.tbCalMonth     = new Date().getMonth();
+        this.tbBlocked      = JSON.parse(localStorage.getItem('tbBlocked') || '[]');
 
         this.initElements();
         this.initEventListeners();
@@ -2844,6 +2845,7 @@ class TodoTracker {
         document.addEventListener('click', e => {
             if (!e.target.closest('#tbDateLabelWrap')) this.tbCloseCalPopup();
         });
+        this.tbInitSettingsModal();
     }
 
     // ── Capacity ──────────────────────────────────────────────────────────────
@@ -2995,6 +2997,124 @@ class TodoTracker {
         });
     }
 
+    // ── Blocked times ─────────────────────────────────────────────────────────
+    tbSaveBlocked() { localStorage.setItem('tbBlocked', JSON.stringify(this.tbBlocked)); }
+
+    tbTimeToMin(str) { const [h,m] = str.split(':').map(Number); return h*60+m; }
+
+    tbGetTodayBlocked() {
+        const dow = new Date(this.tbCurrentDate + 'T00:00:00').getDay();
+        return this.tbBlocked.filter(b => b.days.includes(dow));
+    }
+
+    tbGetSegments(startTimeStr, durationMin) {
+        const sorted = this.tbGetTodayBlocked()
+            .map(b => ({ s: this.tbTimeToMin(b.start), e: this.tbTimeToMin(b.end) }))
+            .sort((a,b) => a.s - b.s);
+        let cur = this.tbTimeToMin(startTimeStr), rem = durationMin;
+        const segs = [];
+        for (const b of sorted) {
+            if (rem <= 0) break;
+            if (b.e <= cur) continue;
+            if (b.s > cur) { const w = Math.min(b.s - cur, rem); segs.push({ startMin: cur, durationMin: w }); rem -= w; cur += w; }
+            if (cur >= b.s && cur < b.e) cur = b.e;
+        }
+        if (rem > 0) segs.push({ startMin: cur, durationMin: rem });
+        return segs;
+    }
+
+    tbFormatDays(days) {
+        const s = [...days].sort((a,b) => a-b);
+        if (s.length === 7) return '매일';
+        if (s.length === 5 && [1,2,3,4,5].every(d => s.includes(d))) return '평일';
+        if (s.length === 2 && s.includes(0) && s.includes(6)) return '주말';
+        return s.map(d => ['일','월','화','수','목','금','토'][d]).join('·');
+    }
+
+    tbRenderBlockedList() {
+        const el = document.getElementById('tbBlockedList');
+        if (!el) return;
+        if (!this.tbBlocked.length) {
+            el.innerHTML = `<div class="tb-blocked-empty">설정된 작업 불가 시간이 없습니다</div>`;
+            return;
+        }
+        el.innerHTML = this.tbBlocked.map(b => `
+            <div class="tb-blocked-item">
+                <div class="tb-bl-dot"></div>
+                <div class="tb-bl-info">
+                    <div class="tb-bl-name">${b.label}</div>
+                    <div class="tb-bl-meta">
+                        <span>${b.start} – ${b.end}</span>
+                        <span class="tb-bl-days-tag">${this.tbFormatDays(b.days)}</span>
+                    </div>
+                </div>
+                <button class="tb-bl-del-btn" data-blid="${b.id}">×</button>
+            </div>`).join('');
+        el.querySelectorAll('[data-blid]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                this.tbBlocked = this.tbBlocked.filter(b => b.id !== +btn.dataset.blid);
+                this.tbSaveBlocked();
+                this.tbRenderBlockedList();
+                this.tbRenderTimeline();
+            });
+        });
+    }
+
+    tbInitSettingsModal() {
+        const overlay = document.getElementById('tbSettingsOverlay');
+        if (!overlay || overlay._tbBound) return;
+        overlay._tbBound = true;
+
+        document.getElementById('tbSettingsBtn')?.addEventListener('click', () => {
+            overlay.classList.add('open');
+            this.tbRenderBlockedList();
+        });
+        document.getElementById('tbSettingsClose')?.addEventListener('click', () => overlay.classList.remove('open'));
+        overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
+
+        document.getElementById('tbDayToggles')?.addEventListener('click', e => {
+            const btn = e.target.closest('.tb-day-toggle');
+            if (btn) btn.classList.toggle('tb-day-on');
+        });
+        document.querySelector('.tb-day-presets')?.addEventListener('click', e => {
+            const btn = e.target.closest('.tb-day-preset');
+            if (!btn) return;
+            const preset = btn.dataset.preset;
+            document.querySelectorAll('.tb-day-toggle').forEach(t => {
+                const d = +t.dataset.dow;
+                t.classList.toggle('tb-day-on',
+                    preset === 'all' ? true :
+                    preset === 'weekday' ? d >= 1 && d <= 5 :
+                    d === 0 || d === 6
+                );
+            });
+        });
+
+        document.getElementById('tbBlSaveBtn')?.addEventListener('click', () => {
+            const label = document.getElementById('tbBlLabel')?.value.trim() || '작업 불가';
+            const start = document.getElementById('tbBlStart')?.value;
+            const end   = document.getElementById('tbBlEnd')?.value;
+            const days  = [...document.querySelectorAll('.tb-day-toggle.tb-day-on')].map(t => +t.dataset.dow);
+            if (!start || !end || this.tbTimeToMin(end) <= this.tbTimeToMin(start)) { alert('종료 시간은 시작 시간보다 늦어야 합니다'); return; }
+            if (!days.length) { alert('적용할 요일을 하나 이상 선택해주세요'); return; }
+            this.tbBlocked.push({ id: Date.now(), label, start, end, days });
+            this.tbSaveBlocked();
+            if (document.getElementById('tbBlLabel')) document.getElementById('tbBlLabel').value = '';
+            this.tbRenderBlockedList();
+            this.tbRenderTimeline();
+        });
+
+        document.getElementById('tbBlResetBtn')?.addEventListener('click', () => {
+            if (document.getElementById('tbBlLabel')) document.getElementById('tbBlLabel').value = '';
+            if (document.getElementById('tbBlStart')) document.getElementById('tbBlStart').value = '12:00';
+            if (document.getElementById('tbBlEnd'))   document.getElementById('tbBlEnd').value   = '13:00';
+            document.querySelectorAll('.tb-day-toggle').forEach(t => {
+                const d = +t.dataset.dow;
+                t.classList.toggle('tb-day-on', d >= 1 && d <= 5);
+            });
+        });
+    }
+
     tbShowEstPicker(badge, id) {
         document.querySelector('.tb-est-picker')?.remove();
         const t = this.tbGetTasks().find(x => x.id === id);
@@ -3094,7 +3214,18 @@ class TodoTracker {
             });
         });
 
-        // Task blocks
+        // Blocked time overlays
+        this.tbGetTodayBlocked().forEach(b => {
+            const startPx = (this.tbTimeToMin(b.start) - this.TB_START*60) / 30 * this.TB_SLOT_PX;
+            const hPx     = (this.tbTimeToMin(b.end) - this.tbTimeToMin(b.start)) / 30 * this.TB_SLOT_PX;
+            const overlay = document.createElement('div');
+            overlay.className = 'tb-blocked-overlay';
+            overlay.style.cssText = `top:${startPx}px;height:${hPx}px;left:calc(48px + 4px);right:4px;position:absolute;`;
+            overlay.innerHTML = `<span class="tb-blocked-overlay-lbl">${b.label}</span>`;
+            grid.appendChild(overlay);
+        });
+
+        // Task blocks (split around blocked periods)
         const scheduled = tasks.filter(t => t.scheduledAt);
         if (scheduled.length === 0 && !this.tbPlacingId) {
             const hint = document.createElement('div');
@@ -3107,42 +3238,58 @@ class TodoTracker {
 
         scheduled.forEach(t => {
             const color   = this.tbCatColor(t.pfCategory || 'delivery');
-            const slotIdx = this.tbTimeToSlot(t.scheduledAt);
-            const topPx   = slotIdx * this.TB_SLOT_PX;
-            const hPx     = this.tbEstToPx(t.estimatedMinutes || 30);
+            const segs    = this.tbGetSegments(t.scheduledAt, t.estimatedMinutes || 30);
+            const isMulti = segs.length > 1;
+            const effectiveEndMin = segs.length ? segs[segs.length-1].startMin + segs[segs.length-1].durationMin : 0;
+            const effectiveEndStr = `${String(Math.floor(effectiveEndMin/60)).padStart(2,'0')}:${String(effectiveEndMin%60).padStart(2,'0')}`;
 
-            const block = document.createElement('div');
-            block.className = `tb-block${t.completed?' done':''}`;
-            block.dataset.id = t.id;
-            block.draggable = true;
-            block.style.cssText = `top:${topPx}px;height:${hPx}px;background:${this.tbHexAlpha(color,t.completed?0.08:0.15)};border-left-color:${color};color:${color};left:calc(48px + 4px);right:4px;position:absolute;`;
-            block.innerHTML = `<div class="tb-block-name">${t.completed?'✓ ':''}${t.text}</div>
-              <div class="tb-block-meta">${t.scheduledAt} · ${this.tbMinToStr(t.estimatedMinutes||30)}</div>
-              <button class="tb-block-rm" data-id="${t.id}">×</button>`;
+            segs.forEach((seg, idx) => {
+                const isFirst  = idx === 0;
+                const isLast   = idx === segs.length - 1;
+                const topPx    = (seg.startMin - this.TB_START*60) / 30 * this.TB_SLOT_PX;
+                const hPx      = Math.max(seg.durationMin / 30 * this.TB_SLOT_PX, this.TB_SLOT_PX * 0.6);
+                let splitCls   = isMulti ? (isFirst ? ' tb-block-split-top' : ' tb-block-split-bottom') : '';
 
-            block.addEventListener('click', e => {
-                if (e.target.classList.contains('tb-block-rm')) return;
-                grid.querySelectorAll('.tb-block').forEach(b => b.classList.remove('selected'));
-                block.classList.add('selected');
-                const item = document.querySelector(`#timeboxView .tb-task-item[data-id="${t.id}"]`);
-                if (item) {
-                    item.style.background = 'rgba(29,185,84,.12)';
-                    item.scrollIntoView({ block:'nearest', behavior:'smooth' });
-                    setTimeout(() => { item.style.background = ''; }, 1200);
+                const block = document.createElement('div');
+                block.className = `tb-block${t.completed?' done':''}${splitCls}`;
+                block.style.cssText = `top:${topPx}px;height:${hPx}px;background:${this.tbHexAlpha(color,t.completed?0.08:0.15)};border-left-color:${color};color:${color};left:calc(48px + 4px);right:4px;position:absolute;`;
+
+                if (isFirst) {
+                    block.dataset.id = t.id;
+                    block.draggable  = true;
+                    block.innerHTML  = `<div class="tb-block-name">${t.completed?'✓ ':''}${t.text}</div>
+                      <div class="tb-block-meta">${t.scheduledAt} · ${this.tbMinToStr(t.estimatedMinutes||30)}</div>
+                      ${!isLast ? '<div class="tb-block-continues">→ 작업 불가 시간 후 이어짐</div>' : ''}
+                      <button class="tb-block-rm" data-id="${t.id}">×</button>`;
+
+                    block.addEventListener('click', e => {
+                        if (e.target.classList.contains('tb-block-rm')) return;
+                        grid.querySelectorAll('.tb-block').forEach(b => b.classList.remove('selected'));
+                        block.classList.add('selected');
+                        const item = document.querySelector(`#timeboxView .tb-task-item[data-id="${t.id}"]`);
+                        if (item) {
+                            item.style.background = 'rgba(29,185,84,.12)';
+                            item.scrollIntoView({ block:'nearest', behavior:'smooth' });
+                            setTimeout(() => { item.style.background = ''; }, 1200);
+                        }
+                    });
+                    block.addEventListener('dragstart', e => {
+                        this.tbDragId = t.id;
+                        e.dataTransfer.effectAllowed = 'move';
+                        setTimeout(() => block.classList.add('dragging'), 0);
+                    });
+                    block.addEventListener('dragend', () => block.classList.remove('dragging'));
+                    block.querySelector('.tb-block-rm').addEventListener('click', e => {
+                        e.stopPropagation();
+                        const task = this.tbGetTasks().find(x => x.id === +e.currentTarget.dataset.id);
+                        if (task) { task.scheduledAt = null; this.tbSave(); this.tbRender(); }
+                    });
+                } else {
+                    block.innerHTML = `<div class="tb-block-continues">← 이어서 · ${this.tbMinToStr(seg.durationMin)}</div>
+                      <div class="tb-block-meta">${effectiveEndStr} 완료 예정</div>`;
                 }
+                grid.appendChild(block);
             });
-            block.addEventListener('dragstart', e => {
-                this.tbDragId = t.id;
-                e.dataTransfer.effectAllowed = 'move';
-                setTimeout(() => block.classList.add('dragging'), 0);
-            });
-            block.addEventListener('dragend', () => block.classList.remove('dragging'));
-            block.querySelector('.tb-block-rm').addEventListener('click', e => {
-                e.stopPropagation();
-                const task = this.tbGetTasks().find(x => x.id === +e.currentTarget.dataset.id);
-                if (task) { task.scheduledAt = null; this.tbSave(); this.tbRender(); }
-            });
-            grid.appendChild(block);
         });
 
         if (this.tbIsToday()) this.tbDrawNowLine(grid);
