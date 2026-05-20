@@ -3223,6 +3223,14 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     padding: 1px 5px; border-radius: var(--radius-pill); white-space: nowrap; font-weight: 600;
 }
 .tb-badge-est { background: var(--surface-alt); color: var(--text-faint); }
+.tb-badge-est-edit { cursor: pointer; transition: background .12s, color .12s; }
+.tb-badge-est-edit:hover { background: var(--surface-hover); color: var(--text-muted); }
+.tb-badge-est-empty { color: var(--text-faint); opacity: .5; }
+.tb-est-input {
+    width: 52px; background: transparent; border: none; outline: none;
+    font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600;
+    color: var(--green); caret-color: var(--green); padding: 0;
+}
 .tb-badge-time { background: rgba(59,130,246,.15); color: #60a5fa; }
 .tb-place-btn {
     width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border);

@@ -2898,7 +2898,8 @@ class TodoTracker {
         const color = this.tbCatColor(t.pfCategory || 'delivery');
         const isPlacing = this.tbPlacingId === t.id;
         const timeBadge = t.scheduledAt ? `<span class="tb-badge tb-badge-time">${t.scheduledAt}</span>` : '';
-        const estBadge  = t.estimatedMinutes ? `<span class="tb-badge tb-badge-est">${this.tbMinToStr(t.estimatedMinutes)}</span>` : '';
+        const estLabel  = t.estimatedMinutes ? this.tbMinToStr(t.estimatedMinutes) : '?';
+        const estBadge  = `<span class="tb-badge tb-badge-est tb-badge-est-edit${!t.estimatedMinutes?' tb-badge-est-empty':''}" data-edit-est="${t.id}" title="클릭하여 시간 수정">${estLabel}</span>`;
         const placeIcon = t.scheduledAt ? '↔' : '▶';
         return `<div class="tb-task-item${isPlacing?' tb-placing-hl':''}" draggable="true" data-id="${t.id}">
           <div class="tb-task-check${t.completed?' done':''}" data-check="${t.id}"></div>
@@ -2970,6 +2971,13 @@ class TodoTracker {
             });
             el.addEventListener('dragend', () => el.classList.remove('tb-dragging'));
         });
+        document.querySelectorAll('[data-edit-est]').forEach(el => {
+            if (!el.closest('#timeboxView')) return;
+            el.addEventListener('click', e => {
+                e.stopPropagation();
+                this.tbInlineEditEst(el, +el.dataset.editEst);
+            });
+        });
         document.querySelectorAll('.tb-backlog-add').forEach(btn => {
             btn.addEventListener('click', e => {
                 e.stopPropagation();
@@ -2985,6 +2993,41 @@ class TodoTracker {
                 this.tbSave(); this.tbRender();
             });
         });
+    }
+
+    tbInlineEditEst(badge, id) {
+        if (badge.querySelector('.tb-est-input')) return;
+        const t = this.tbGetTasks().find(x => x.id === id);
+        if (!t) return;
+
+        const orig = badge.textContent;
+        badge.textContent = '';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'tb-est-input';
+        input.value = t.estimatedMinutes ? this.tbMinToStr(t.estimatedMinutes) : '';
+        input.placeholder = '30m, 1h';
+        badge.appendChild(input);
+        input.focus();
+        input.select();
+
+        let done = false;
+        const commit = () => {
+            if (done) return; done = true;
+            const parsed = this.tbParseTime(input.value.trim());
+            if (parsed > 0) { t.estimatedMinutes = parsed; this.tbSave(); this.tbRender(); }
+            else badge.textContent = orig;
+        };
+        const cancel = () => {
+            if (done) return; done = true;
+            badge.textContent = orig;
+        };
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter')  { e.preventDefault(); commit(); }
+            if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+            e.stopPropagation();
+        });
+        input.addEventListener('blur', commit);
     }
 
     // ── Placing mode ──────────────────────────────────────────────────────────
