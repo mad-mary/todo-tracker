@@ -575,6 +575,31 @@
         </div>
     </div>
 
+    <!-- Pomodoro floating widget -->
+    <div id="tbPomoWidget" class="tb-pomo-widget">
+        <div class="tb-pomo-label">집중 중</div>
+        <div class="tb-pomo-task" id="tbPomoTaskName"></div>
+        <div class="tb-pomo-timer" id="tbPomoTimer">00:00:00</div>
+        <div class="tb-pomo-progress"><div class="tb-pomo-progress-bar" id="tbPomoBar"></div></div>
+        <div class="tb-pomo-controls">
+            <button class="tb-pomo-btn tb-pomo-pause" id="tbPomoPauseBtn" onclick="app.tbPomoTogglePause()">⏸ 일시정지</button>
+            <button class="tb-pomo-btn tb-pomo-done" onclick="app.tbPomoConfirmStop()">✓ 완료</button>
+        </div>
+    </div>
+
+    <!-- Pomodoro confirm dialog -->
+    <div id="tbPomoConfirm" class="tb-pomo-confirm-overlay">
+        <div class="tb-pomo-confirm-card">
+            <div class="tb-pomo-confirm-emoji">⏹</div>
+            <div class="tb-pomo-confirm-title">태스크를 완료하시겠습니까?</div>
+            <div class="tb-pomo-confirm-sub" id="tbPomoConfirmSub"></div>
+            <div class="tb-pomo-confirm-actions">
+                <button class="tb-pomo-confirm-btn tb-pomo-cancel" onclick="app.tbPomoDismissConfirm()">취소</button>
+                <button class="tb-pomo-confirm-btn tb-pomo-complete" onclick="app.tbPomoComplete()">완료</button>
+            </div>
+        </div>
+    </div>
+
     <script src="app.js"></script>
 </body>
 </html>

@@ -70,6 +70,13 @@ class TodoTracker {
         this.tbCalMonth     = new Date().getMonth();
         this.tbBlocked      = JSON.parse(localStorage.getItem('tbBlocked') || '[]');
 
+        // Pomodoro state
+        this.tbPomoTaskId   = null;
+        this.tbPomoInterval = null;
+        this.tbPomoRemain   = 0;
+        this.tbPomoTotal    = 0;
+        this.tbPomoPaused   = false;
+
         this.initElements();
         this.initEventListeners();
         this.setDateInput();
@@ -3295,7 +3302,7 @@ class TodoTracker {
                 let splitCls   = isMulti ? (isFirst ? ' tb-block-split-top' : ' tb-block-split-bottom') : '';
 
                 const block = document.createElement('div');
-                block.className = `tb-block${t.completed?' done':''}${splitCls}`;
+                block.className = `tb-block${t.completed?' done':''}${this.tbPomoTaskId===t.id?' pomo-running':''}${splitCls}`;
                 block.style.cssText = `top:${topPx}px;height:${hPx}px;background:${this.tbHexAlpha(color,t.completed?0.08:0.15)};border-left-color:${color};color:${color};left:calc(48px + 4px);right:4px;position:absolute;`;
 
                 if (isFirst) {
@@ -3304,7 +3311,8 @@ class TodoTracker {
                     block.innerHTML  = `<div class="tb-block-name">${t.completed?'✓ ':''}${t.text}</div>
                       <div class="tb-block-meta">${t.scheduledAt} · ${this.tbMinToStr(t.estimatedMinutes||30)}</div>
                       ${!isLast ? '<div class="tb-block-continues">→ 작업 불가 시간 후 이어짐</div>' : ''}
-                      <button class="tb-block-rm" data-id="${t.id}">×</button>`;
+                      <button class="tb-block-rm" data-id="${t.id}">×</button>
+                      ${!t.completed ? `<button class="tb-block-play" data-id="${t.id}">▶</button>` : ''}`;
 
                     block.addEventListener('click', e => {
                         if (e.target.classList.contains('tb-block-rm')) return;
@@ -3328,6 +3336,13 @@ class TodoTracker {
                         const task = this.tbGetTasks().find(x => x.id === +e.currentTarget.dataset.id);
                         if (task) { task.scheduledAt = null; this.tbSave(); this.tbRender(); }
                     });
+                    const playBtn = block.querySelector('.tb-block-play');
+                    if (playBtn) {
+                        playBtn.addEventListener('click', e => {
+                            e.stopPropagation();
+                            this.tbPomoStart(+e.currentTarget.dataset.id);
+                        });
+                    }
                 } else {
                     block.innerHTML = `<div class="tb-block-continues">← 이어서 · ${this.tbMinToStr(seg.durationMin)}</div>
                       <div class="tb-block-meta">${effectiveEndStr} 완료 예정</div>`;
@@ -3359,6 +3374,91 @@ class TodoTracker {
         grid.appendChild(line);
     }
 
+    // ── Pomodoro ──────────────────────────────────────────────────────────────
+    tbPomoStart(taskId) {
+        if (this.tbPomoTaskId) this.tbPomoStop(true);
+        const task = this.tbGetTasks().find(t => t.id === taskId);
+        if (!task) return;
+        this.tbPomoTaskId  = taskId;
+        this.tbPomoTotal   = (task.estimatedMinutes || 30) * 60;
+        this.tbPomoRemain  = this.tbPomoTotal;
+        this.tbPomoPaused  = false;
+        clearInterval(this.tbPomoInterval);
+        this.tbPomoInterval = setInterval(() => this.tbPomoTick(), 1000);
+        this.tbPomoRenderWidget();
+        document.getElementById('tbPomoWidget').classList.add('visible');
+        this.tbRenderTimeline();
+    }
+
+    tbPomoTick() {
+        if (this.tbPomoPaused) return;
+        this.tbPomoRemain--;
+        this.tbPomoRenderWidget();
+        if (this.tbPomoRemain <= 0) {
+            clearInterval(this.tbPomoInterval);
+            this.tbPomoConfirmStop();
+        }
+    }
+
+    tbPomoTogglePause() {
+        this.tbPomoPaused = !this.tbPomoPaused;
+        const btn = document.getElementById('tbPomoPauseBtn');
+        if (btn) btn.textContent = this.tbPomoPaused ? '▶ 재개' : '⏸ 일시정지';
+    }
+
+    tbPomoRenderWidget() {
+        const task = this.tbPomoTaskId ? this.tbGetTasks().find(t => t.id === this.tbPomoTaskId) : null;
+        const nameEl  = document.getElementById('tbPomoTaskName');
+        const timerEl = document.getElementById('tbPomoTimer');
+        const barEl   = document.getElementById('tbPomoBar');
+        if (nameEl && task) nameEl.textContent = task.text;
+        if (timerEl) {
+            const h = Math.floor(this.tbPomoRemain / 3600);
+            const m = Math.floor((this.tbPomoRemain % 3600) / 60);
+            const s = this.tbPomoRemain % 60;
+            timerEl.textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+        }
+        if (barEl) barEl.style.width = (this.tbPomoTotal > 0 ? this.tbPomoRemain / this.tbPomoTotal * 100 : 0) + '%';
+    }
+
+    tbPomoConfirmStop() {
+        this.tbPomoPaused = true;
+        const btn = document.getElementById('tbPomoPauseBtn');
+        if (btn) btn.textContent = '⏸ 일시정지';
+        const task = this.tbPomoTaskId ? this.tbGetTasks().find(t => t.id === this.tbPomoTaskId) : null;
+        const subEl = document.getElementById('tbPomoConfirmSub');
+        if (subEl && task) subEl.textContent = task.text;
+        document.getElementById('tbPomoConfirm').classList.add('visible');
+    }
+
+    tbPomoDismissConfirm() {
+        document.getElementById('tbPomoConfirm').classList.remove('visible');
+        this.tbPomoPaused = false;
+        const btn = document.getElementById('tbPomoPauseBtn');
+        if (btn) btn.textContent = '⏸ 일시정지';
+    }
+
+    tbPomoComplete() {
+        document.getElementById('tbPomoConfirm').classList.remove('visible');
+        const taskId = this.tbPomoTaskId;
+        this.tbPomoStop(true);
+        if (taskId) {
+            const task = this.tbGetTasks().find(t => t.id === taskId);
+            if (task) { task.completed = true; this.tbSave(); this.tbRender(); }
+        }
+    }
+
+    tbPomoStop(silent) {
+        clearInterval(this.tbPomoInterval);
+        this.tbPomoInterval = null;
+        this.tbPomoTaskId   = null;
+        this.tbPomoRemain   = 0;
+        this.tbPomoTotal    = 0;
+        this.tbPomoPaused   = false;
+        document.getElementById('tbPomoWidget').classList.remove('visible');
+        if (!silent) this.tbRenderTimeline();
+    }
+
     // ── Add task ──────────────────────────────────────────────────────────────
     tbAddTask() {
         const input = document.getElementById('tbTaskInput');
@@ -3383,5 +3483,5 @@ class TodoTracker {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    new TodoTracker();
+    window.app = new TodoTracker();
 });

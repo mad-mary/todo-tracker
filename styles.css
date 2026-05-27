@@ -3500,6 +3500,97 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .tb-block:hover .tb-block-rm { opacity: 1; }
 .tb-block-rm:hover { color: var(--red); }
 
+/* ── Pomodoro: running block ─────────────────────────────────────── */
+.tb-block.pomo-running {
+    border-left-color: var(--orange) !important;
+    background: var(--orange-dim) !important;
+    animation: tb-pomo-pulse 2s ease-in-out infinite;
+    z-index: 4;
+}
+@keyframes tb-pomo-pulse {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(245,155,35,.2); }
+    50%       { box-shadow: 0 0 0 4px rgba(245,155,35,.35); }
+}
+.tb-block-play {
+    position: absolute; bottom: 4px; right: 5px;
+    background: var(--green); color: #000;
+    border: none; border-radius: 50%;
+    width: 20px; height: 20px;
+    font-size: 9px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; transition: opacity .12s;
+    font-weight: 700;
+}
+.tb-block:hover .tb-block-play { opacity: 1; }
+.tb-block.pomo-running .tb-block-play,
+.tb-block.done .tb-block-play { display: none; }
+
+/* ── Pomodoro: floating widget ───────────────────────────────────── */
+.tb-pomo-widget {
+    position: fixed; bottom: 28px; right: 28px; width: 220px;
+    background: #1e1e1e; border: 1px solid var(--orange); border-radius: 16px;
+    padding: 18px 20px;
+    box-shadow: 0 8px 32px rgba(0,0,0,.5), 0 0 0 1px rgba(245,155,35,.13);
+    z-index: 1000; display: none; user-select: none;
+    animation: tb-pomo-slide-up .25s ease-out;
+}
+.tb-pomo-widget.visible { display: block; }
+@keyframes tb-pomo-slide-up {
+    from { transform: translateY(20px); opacity: 0; }
+    to   { transform: translateY(0);    opacity: 1; }
+}
+.tb-pomo-label {
+    font-size: 11px; color: var(--orange); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .06em; margin-bottom: 2px;
+}
+.tb-pomo-task {
+    font-size: 13px; font-weight: 500; color: #fff;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 14px;
+}
+.tb-pomo-timer {
+    font-size: 38px; font-weight: 700; letter-spacing: .04em; color: #fff;
+    line-height: 1; margin-bottom: 14px; font-variant-numeric: tabular-nums;
+}
+.tb-pomo-progress {
+    height: 3px; background: #333; border-radius: 99px; margin-bottom: 16px; overflow: hidden;
+}
+.tb-pomo-progress-bar { height: 100%; background: var(--orange); border-radius: 99px; transition: width .5s linear; }
+.tb-pomo-controls { display: flex; gap: 8px; }
+.tb-pomo-btn {
+    flex: 1; padding: 8px 0; border-radius: 8px;
+    border: none; font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s;
+}
+.tb-pomo-pause { background: #333; color: #fff; }
+.tb-pomo-pause:hover { background: #444; }
+.tb-pomo-done { background: rgba(29,185,84,.15); color: var(--green); border: 1px solid rgba(29,185,84,.3); }
+.tb-pomo-done:hover { background: rgba(29,185,84,.25); }
+
+/* ── Pomodoro: confirm dialog ────────────────────────────────────── */
+.tb-pomo-confirm-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.55);
+    display: none; align-items: center; justify-content: center;
+    z-index: 1100;
+}
+.tb-pomo-confirm-overlay.visible { display: flex; animation: tb-pomo-fade-in .2s; }
+@keyframes tb-pomo-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.tb-pomo-confirm-card {
+    background: #1e1e1e; border: 1px solid var(--green); border-radius: 20px;
+    padding: 32px 36px; text-align: center;
+    width: 380px; max-width: calc(100vw - 32px);
+}
+.tb-pomo-confirm-emoji { font-size: 40px; margin-bottom: 12px; }
+.tb-pomo-confirm-title { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
+.tb-pomo-confirm-sub { font-size: 13px; color: #888; margin-bottom: 24px; }
+.tb-pomo-confirm-actions { display: flex; gap: 10px; }
+.tb-pomo-confirm-btn {
+    flex: 1; padding: 12px 0; border-radius: 10px;
+    border: none; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .15s;
+}
+.tb-pomo-cancel { background: #333; color: #fff; }
+.tb-pomo-cancel:hover { background: #444; }
+.tb-pomo-complete { background: var(--green); color: #000; }
+.tb-pomo-complete:hover { filter: brightness(1.1); }
+
 /* Timebox badge on daily todo items */
 .tb-schedule-badge {
     font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;
