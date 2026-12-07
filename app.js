@@ -12,6 +12,13 @@ class TodoTracker {
         this.pendingEditTodoId = null;
         this.gistToken = localStorage.getItem('gist_token') || '';
         this.gistId = localStorage.getItem('gist_id') || '';
+        // 데스크톱 앱(Electron)이면 Gist 대신 노션으로 동기화
+        this.cloud = window.todoCloud || null;
+        this.cloudConnected = false;
+        this.cloudSyncing = false;
+        this.cloudPending = false;
+        this.cloudApplying = false;
+        this.cloudDebounce = null;
         this.syncIntervalTimer = null;
         this.SYNC_INTERVAL_MS = 10 * 60 * 1000; // 10분
         this.tags = this.loadTags();
@@ -86,14 +93,18 @@ class TodoTracker {
         this.renderDiary();
         this.updateSyncDot();
 
-        if (this.gistToken && this.gistId) {
-            this.syncFromGist();
+        if (this.cloud) {
+            this.cloudInit();
+        } else {
+            if (this.gistToken && this.gistId) {
+                this.syncFromGist();
+            }
+            this.startSyncInterval();
+            window.addEventListener('beforeunload', () => this.syncToGistKeepAlive());
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') this.syncToGistKeepAlive();
+            });
         }
-        this.startSyncInterval();
-        window.addEventListener('beforeunload', () => this.syncToGistKeepAlive());
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'hidden') this.syncToGistKeepAlive();
-        });
         this.initDropZone();
         this.initTaskHistoryAutocomplete();
     }
@@ -459,6 +470,7 @@ class TodoTracker {
     saveToLocalStorage() {
         localStorage.setItem('todoTrackerData', JSON.stringify(this.todos));
         this.taskHistoryCache = null;
+        this.scheduleCloudSync();
     }
 
     truncate(text, max) {
@@ -472,6 +484,7 @@ class TodoTracker {
 
     saveTags() {
         localStorage.setItem('todoTrackerTags', JSON.stringify(this.tags));
+        this.scheduleCloudSync();
     }
 
     loadHabits() {
@@ -481,6 +494,7 @@ class TodoTracker {
 
     saveHabits() {
         localStorage.setItem('todoTrackerHabits', JSON.stringify(this.habits));
+        this.scheduleCloudSync();
     }
 
     loadDiary() {
@@ -490,6 +504,7 @@ class TodoTracker {
 
     saveDiary() {
         localStorage.setItem('todoTrackerDiary', JSON.stringify(this.diary));
+        this.scheduleCloudSync();
     }
 
     getCurrentDateDiary() {
@@ -1466,6 +1481,7 @@ class TodoTracker {
     // ── Gist 설정 모달 ──────────────────────────────
 
     openSettingsModal() {
+        if (this.cloud) return this.openNotionSettings();
         this.gistTokenInput.value = this.gistToken ? '••••••••••••••••••••' : '';
         this.gistIdInput.value = this.gistId;
         this.syncStatusRow.style.display = 'none';
@@ -1502,13 +1518,214 @@ class TodoTracker {
         this.updateSyncDot('idle');
     }
 
+    // ── 노션 동기화 (데스크톱 앱) ──────────────────────────
+
+    async cloudInit() {
+        if (this.settingsBtn) this.settingsBtn.title = '노션 동기화 설정';
+        if (this.manualSyncBtn) this.manualSyncBtn.title = '지금 노션과 동기화';
+        this.initNotionSettings();
+        const st = await this.cloud.status();
+        this.cloudConnected = st.connected;
+        this.updateSyncDot();
+        if (this.cloudConnected) this.cloudSyncNow(true);
+        this.syncIntervalTimer = setInterval(() => this.cloudSyncNow(), 90 * 1000);
+        window.addEventListener('focus', () => this.cloudSyncNow());
+        this.cloud.onFlushRequest(async () => {
+            clearTimeout(this.cloudDebounce);
+            if (this.cloudConnected) await this.cloudSyncNow();
+            this.cloud.flushed();
+        });
+    }
+
+    cloudSnapshot() {
+        return {
+            todos: this.todos, tags: this.tags, habits: this.habits, diary: this.diary,
+            tbBlocked: this.tbBlocked, pfCatOverrides: this.pfCatOverrides,
+        };
+    }
+
+    scheduleCloudSync() {
+        if (!this.cloud || !this.cloudConnected || this.cloudApplying) return;
+        clearTimeout(this.cloudDebounce);
+        this.cloudDebounce = setTimeout(() => this.cloudSyncNow(), 2000);
+    }
+
+    cloudSyncNow(full = false) {
+        if (!this.cloud || !this.cloudConnected) return Promise.resolve({ ok: false });
+        if (this.cloudSyncing) {
+            this.cloudPending = true;
+            return this.cloudSyncPromise;
+        }
+        clearTimeout(this.cloudDebounce);
+        this.cloudSyncing = true;
+        this.updateSyncDot('syncing');
+        this.cloudSyncPromise = (async () => {
+            try {
+                const snapshot = JSON.parse(JSON.stringify(this.cloudSnapshot()));
+                const res = await this.cloud.sync(snapshot, { full });
+                if (!res.ok) throw new Error(res.message);
+                if (res.changes.length) this.cloudApplyChanges(res.changes);
+                this.cloudLastError = null;
+                this.updateSyncDot('synced');
+                return res;
+            } catch (err) {
+                this.cloudLastError = err.message;
+                this.updateSyncDot('error');
+                if (this.syncDot) this.syncDot.title = `동기화 실패: ${err.message}`;
+                return { ok: false, message: err.message };
+            } finally {
+                this.cloudSyncing = false;
+                if (this.cloudPending) {
+                    this.cloudPending = false;
+                    setTimeout(() => this.cloudSyncNow(), 0);
+                }
+            }
+        })();
+        return this.cloudSyncPromise;
+    }
+
+    // 노션에서 온 변경을 반영하고 저장(이때는 다시 동기화를 걸지 않음)
+    cloudApplyChanges(changes) {
+        const data = this.cloudSnapshot();
+        changes.forEach(c => TodoCloudApply.applyChange(data, c));
+        this.todos = data.todos;
+        this.tags = data.tags;
+        this.habits = data.habits;
+        this.diary = data.diary;
+        this.tbBlocked = data.tbBlocked;
+        this.pfCatOverrides = data.pfCatOverrides;
+        this.cloudPersistAll();
+        this.cloudRerender();
+    }
+
+    cloudPersistAll() {
+        this.cloudApplying = true;
+        try {
+            this.saveToLocalStorage();
+            this.saveTags();
+            this.saveHabits();
+            this.saveDiary();
+            this.tbSaveBlocked();
+            this.pfSaveOverrides();
+        } finally {
+            this.cloudApplying = false;
+        }
+    }
+
+    cloudRerender() {
+        this.renderAddTagSelector();
+        this.render();
+        this.renderDiary();
+        this.switchView(this.currentView);
+    }
+
+    initNotionSettings() {
+        this.notionModal = document.getElementById('notionSettingsModal');
+        if (!this.notionModal) return;
+        const $ = (id) => document.getElementById(id);
+        $('notionCloseBtn').addEventListener('click', () => this.notionModal.classList.remove('active'));
+        $('notionConnectBtn').addEventListener('click', () => this.connectNotion());
+        $('notionDisconnectBtn').addEventListener('click', () => this.disconnectNotion());
+        $('notionImportBtn').addEventListener('click', () => this.importJsonData());
+    }
+
+    showNotionStatus(msg, type = 'info') {
+        const row = document.getElementById('notionStatusRow');
+        const text = document.getElementById('notionStatusText');
+        row.style.display = 'flex';
+        text.textContent = msg;
+        text.className = `sync-status-text ${type}`;
+    }
+
+    async openNotionSettings() {
+        const st = await this.cloud.status();
+        const tokenInput = document.getElementById('notionTokenInput');
+        tokenInput.value = '';
+        tokenInput.placeholder = st.hasToken ? '저장된 토큰 사용 중 (바꿀 때만 입력)' : 'ntn_...';
+        document.getElementById('notionPageInput').value = st.pageId ? `https://www.notion.so/${st.pageId.replace(/-/g, '')}` : '';
+        document.getElementById('notionDisconnectBtn').style.display = st.connected ? '' : 'none';
+        document.getElementById('notionStatusRow').style.display = 'none';
+        if (st.connected) {
+            const err = this.cloudLastError ? ` · 마지막 동기화 실패: ${this.cloudLastError}` : '';
+            this.showNotionStatus(`‘${st.pageTitle || '노션 페이지'}’에 연결됨${err}`, err ? 'error' : 'success');
+        }
+        this.notionModal.classList.add('active');
+    }
+
+    async connectNotion() {
+        const token = document.getElementById('notionTokenInput').value.trim();
+        const pageInput = document.getElementById('notionPageInput').value.trim();
+        this.showNotionStatus('노션에 연결하는 중…');
+        const res = await this.cloud.connect({ token, pageInput });
+        if (!res.ok) return this.showNotionStatus(res.message, 'error');
+        this.cloudConnected = true;
+        document.getElementById('notionDisconnectBtn').style.display = '';
+        this.showNotionStatus(`‘${res.title || '노션 페이지'}’에 연결했어요. 동기화하는 중…`);
+        const sync = await this.cloudSyncNow(true);
+        if (sync && sync.ok) {
+            const s = sync.stats;
+            this.showNotionStatus(`동기화 완료 · 올림 ${s.created + s.updated}개 · 받음 ${s.pulled}개`, 'success');
+        } else {
+            this.showNotionStatus(`동기화 실패: ${(sync && sync.message) || '알 수 없는 오류'}`, 'error');
+        }
+    }
+
+    async disconnectNotion() {
+        if (!confirm('노션 연결을 해제할까요? 앱 데이터는 이 기기에 그대로 남고, 노션 페이지도 지우지 않아요.')) return;
+        await this.cloud.disconnect();
+        this.cloudConnected = false;
+        clearTimeout(this.cloudDebounce);
+        this.updateSyncDot();
+        this.notionModal.classList.remove('active');
+    }
+
+    // Gist 백업 JSON 등을 가져와 지금 데이터에 합친다(같은 날짜·같은 ID는 건너뜀)
+    async importJsonData() {
+        const res = await this.cloud.importJson();
+        if (!res.ok) {
+            if (!res.canceled) this.showNotionStatus(res.message, 'error');
+            return;
+        }
+        const src = res.data && res.data.todos ? res.data : { todos: res.data };
+        const count = { todo: 0, diary: 0, habit: 0, tag: 0 };
+        const mergeDated = (target, source, key, prepend) => {
+            for (const date of Object.keys(source || {})) {
+                if (!Array.isArray(source[date])) continue;
+                if (!target[date]) target[date] = [];
+                const ids = new Set(target[date].map(x => x.id));
+                for (const item of source[date]) {
+                    if (ids.has(item.id)) continue;
+                    if (prepend) target[date].unshift(item); else target[date].push(item);
+                    count[key] += 1;
+                }
+            }
+        };
+        mergeDated(this.todos, src.todos, 'todo', false);
+        mergeDated(this.diary, src.diary, 'diary', true);
+        for (const h of src.habits || []) {
+            if (!this.habits.some(x => x.id === h.id)) { this.habits.push(h); count.habit += 1; }
+        }
+        for (const t of src.tags || []) {
+            if (!this.tags.some(x => x.id === t.id)) { this.tags.push(t); count.tag += 1; }
+        }
+        if (Array.isArray(src.tbBlocked) && !this.tbBlocked.length) this.tbBlocked = src.tbBlocked;
+        this.cloudPersistAll();
+        this.cloudRerender();
+        this.showNotionStatus(`가져왔어요 · 할일 ${count.todo}개 · 생각 ${count.diary}개 · 습관 ${count.habit}개 · 태그 ${count.tag}개`, 'success');
+        if (this.cloudConnected) {
+            const sync = await this.cloudSyncNow();
+            if (sync && sync.ok) this.showNotionStatus(`가져온 데이터를 노션에 올렸어요 · ${sync.stats.created + sync.stats.updated}개`, 'success');
+            else this.showNotionStatus(`노션에 올리지 못했어요: ${(sync && sync.message) || ''}`, 'error');
+        }
+    }
+
     // ── Gist 동기화 ──────────────────────────────────
 
     updateSyncDot(state) {
         const dot = this.syncDot;
         if (!dot) return;
         dot.className = 'sync-dot';
-        if (!this.gistToken) return;
+        if (!(this.cloud ? this.cloudConnected : this.gistToken)) return;
         if (state) dot.classList.add(state);
     }
 
@@ -1519,6 +1736,7 @@ class TodoTracker {
     }
 
     async syncFromGist() {
+        if (this.cloud) return this.cloudSyncNow(true);
         if (!this.gistToken || !this.gistId) return;
         this.updateSyncDot('syncing');
         try {
@@ -1577,6 +1795,7 @@ class TodoTracker {
     }
 
     startSyncInterval() {
+        if (this.cloud) return;
         clearInterval(this.syncIntervalTimer);
         if (!this.gistToken) return;
         this.syncIntervalTimer = setInterval(async () => {
@@ -1586,6 +1805,7 @@ class TodoTracker {
     }
 
     async syncToGist() {
+        if (this.cloud) return this.scheduleCloudSync();
         if (!this.gistToken) return;
         this.updateSyncDot('syncing');
         try {
@@ -1630,6 +1850,7 @@ class TodoTracker {
 
     // 페이지 닫힘/백그라운드 전환 시 keepalive fetch로 데이터 손실 방지
     syncToGistKeepAlive() {
+        if (this.cloud) return;
         if (!this.gistToken || !this.gistId) return;
         const content = JSON.stringify({ todos: this.todos, tags: this.tags, habits: this.habits, diary: this.diary }, null, 2);
         try {
@@ -2397,6 +2618,7 @@ class TodoTracker {
 
     pfSaveOverrides() {
         localStorage.setItem('pfCatOverrides', JSON.stringify(this.pfCatOverrides));
+        this.scheduleCloudSync();
     }
 
     pfGetWeekData(weekDates) {
@@ -3049,7 +3271,7 @@ class TodoTracker {
     }
 
     // ── Blocked times ─────────────────────────────────────────────────────────
-    tbSaveBlocked() { localStorage.setItem('tbBlocked', JSON.stringify(this.tbBlocked)); }
+    tbSaveBlocked() { localStorage.setItem('tbBlocked', JSON.stringify(this.tbBlocked)); this.scheduleCloudSync(); }
 
     tbTimeToMin(str) { const [h,m] = str.split(':').map(Number); return h*60+m; }
 

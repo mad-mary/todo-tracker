@@ -1,2 +1,5 @@
 todo-tracker.json
 .DS_Store
+gist-backup-*.json
+node_modules/
+dist/

@@ -1,0 +1,204 @@
+const path = require('node:path');
+const fs = require('node:fs');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const secrets = require('./secrets');
+const { createClient, parsePageId } = require('./notion');
+const { ensureDatabases, checkPage, runSync } = require('./sync');
+
+const ROOT = path.join(__dirname, '..');
+// 개발용: 별도 데이터 폴더로 실행(실제 앱 데이터와 섞이지 않게)
+if (process.env.TODO_TRACKER_USER_DATA) app.setPath('userData', process.env.TODO_TRACKER_USER_DATA);
+const FULL_SYNC_EVERY_MS = 30 * 60 * 1000; // 노션에서 지운 항목은 전체 동기화 때만 알 수 있다
+
+let win = null;
+let chain = Promise.resolve();
+let lastFullAt = 0;
+let flushed = false;
+
+const dataDir = () => app.getPath('userData');
+const configPath = () => path.join(dataDir(), 'notion-config.json');
+const statePath = () => path.join(dataDir(), 'notion-sync-state.json');
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+function writeJson(file, value) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+const loadConfig = () => readJson(configPath(), {});
+const loadSyncState = () => readJson(statePath(), { items: {}, lastPullAt: null });
+
+async function status() {
+  const config = loadConfig();
+  const hasToken = Boolean(await secrets.loadToken(dataDir()));
+  return {
+    hasToken,
+    pageId: config.pageId || null,
+    pageTitle: config.pageTitle || '',
+    connected: hasToken && Boolean(config.pageId && config.dbIds),
+  };
+}
+
+async function connect({ token, pageInput }) {
+  if (token) await secrets.saveToken(dataDir(), token.trim());
+  const saved = await secrets.loadToken(dataDir());
+  if (!saved) return { ok: false, message: '노션 토큰을 입력해 주세요.' };
+  const config = loadConfig();
+  const pageId = pageInput ? parsePageId(pageInput) : config.pageId;
+  if (!pageId) return { ok: false, message: '노션 페이지 주소를 확인해 주세요.' };
+  const client = createClient({ token: saved });
+  try {
+    const { title } = await checkPage(client, pageId);
+    const samePage = config.pageId === pageId;
+    const dbIds = await ensureDatabases(client, pageId, samePage ? config.dbIds || {} : {});
+    if (!samePage) {
+      // 다른 페이지로 바꾸면 기록을 비우고 전체 동기화부터 다시 한다(내용이 같은 페이지는 자동으로 다시 연결됨)
+      writeJson(statePath(), { items: {}, lastPullAt: null });
+    }
+    writeJson(configPath(), { pageId, pageTitle: title, dbIds });
+    lastFullAt = 0;
+    return { ok: true, title };
+  } catch (err) {
+    return { ok: false, message: err.message };
+  }
+}
+
+function disconnect() {
+  secrets.clearToken(dataDir());
+  fs.rmSync(configPath(), { force: true });
+  fs.rmSync(statePath(), { force: true });
+  return { ok: true };
+}
+
+async function syncOnce(snapshot, opts = {}) {
+  const config = loadConfig();
+  const token = await secrets.loadToken(dataDir());
+  if (!token || !config.dbIds) return { ok: false, message: '노션에 연결되어 있지 않아요.' };
+  const full = Boolean(opts.full) || Date.now() - lastFullAt > FULL_SYNC_EVERY_MS;
+  try {
+    const result = await runSync({
+      client: createClient({ token }),
+      dbIds: config.dbIds,
+      state: loadSyncState(),
+      snapshot,
+      full,
+    });
+    writeJson(statePath(), result.state);
+    if (full) lastFullAt = Date.now();
+    return { ok: true, changes: result.changes, stats: result.stats, full };
+  } catch (err) {
+    return { ok: false, message: err.message };
+  }
+}
+
+// 동기화는 한 번에 하나씩
+function sync(snapshot, opts) {
+  const run = chain.then(() => syncOnce(snapshot, opts));
+  chain = run.catch(() => {});
+  return run;
+}
+
+async function importJson() {
+  const res = await dialog.showOpenDialog(win, {
+    title: '가져올 데이터(JSON) 선택',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile'],
+  });
+  if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
+  try {
+    return { ok: true, data: JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8')) };
+  } catch {
+    return { ok: false, message: 'JSON 파일을 읽을 수 없어요.' };
+  }
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 380,
+    minHeight: 500,
+    title: 'todo-tracker',
+    backgroundColor: '#121212',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.loadFile(path.join(ROOT, 'index.html'));
+
+  // 바깥 링크는 기본 브라우저로
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('file:')) return;
+    e.preventDefault();
+    if (/^https?:/.test(url)) shell.openExternal(url);
+  });
+
+  // 닫기 전에 아직 안 올린 변경을 노션에 올린다(최대 8초)
+  win.on('close', (e) => {
+    if (flushed || process.env.TODO_TRACKER_NO_FLUSH) return;
+    e.preventDefault();
+    win.webContents.send('cloud:flush');
+    setTimeout(() => { flushed = true; if (win && !win.isDestroyed()) win.close(); }, 8000);
+  });
+  win.on('closed', () => { win = null; });
+
+  // 개발용: TODO_TRACKER_SMOKE=<png 경로> 면 로드 후 상태를 출력하고 화면을 저장한 뒤 종료
+  if (process.env.TODO_TRACKER_SMOKE) {
+    win.webContents.once('did-finish-load', async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+      const info = await win.webContents.executeJavaScript(process.env.TODO_TRACKER_SMOKE_JS || `JSON.stringify({
+        cloud: !!window.todoCloud, app: !!window.app, connected: window.app && window.app.cloudConnected,
+        todos: window.app && Object.values(window.app.todos).flat().length,
+        modal: !!document.getElementById('notionSettingsModal'), title: document.title })`);
+      process.stdout.write(`[smoke] ${info}\n`);
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(process.env.TODO_TRACKER_SMOKE, img.toPNG());
+      flushed = true;
+      app.exit(0);
+    });
+  }
+
+  if (process.env.TODO_TRACKER_DEBUG) {
+    win.webContents.on('console-message', (event) => {
+      process.stdout.write(`[renderer] ${event.message}\n`);
+    });
+  }
+}
+
+ipcMain.handle('cloud:status', () => status());
+ipcMain.handle('cloud:connect', (_e, payload) => connect(payload || {}));
+ipcMain.handle('cloud:disconnect', () => disconnect());
+ipcMain.handle('cloud:sync', (_e, snapshot, opts) => sync(snapshot, opts));
+ipcMain.handle('cloud:import-json', () => importJson());
+ipcMain.on('cloud:flushed', () => {
+  flushed = true;
+  if (win && !win.isDestroyed()) win.close();
+});
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.whenReady().then(() => {
+    createWindow();
+    app.on('activate', () => {
+      if (!win) { flushed = false; createWindow(); }
+    });
+  });
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}

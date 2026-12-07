@@ -524,6 +524,33 @@
         </div>
     </div>
 
+    <!-- Notion Settings Modal (데스크톱 앱 전용) -->
+    <div id="notionSettingsModal" class="modal">
+        <div class="modal-content">
+            <h2>노션 동기화</h2>
+            <p class="settings-desc">노션 페이지 아래에 할일·매일생각·매일습관·설정 DB를 만들고 이 앱과 동기화해요.</p>
+            <div class="edit-field">
+                <label for="notionTokenInput">노션 연동 토큰</label>
+                <input type="password" id="notionTokenInput" placeholder="ntn_..." autocomplete="off" />
+                <div class="field-hint">notion.so/profile/integrations 에서 내부 연동을 만들고 토큰을 복사해요</div>
+            </div>
+            <div class="edit-field">
+                <label for="notionPageInput">노션 페이지 주소</label>
+                <input type="text" id="notionPageInput" placeholder="https://www.notion.so/..." />
+                <div class="field-hint">페이지 오른쪽 위 ··· → 연결 → 만든 연동을 추가해요</div>
+            </div>
+            <div class="sync-status-row" id="notionStatusRow" style="display:none;">
+                <span class="sync-status-text" id="notionStatusText"></span>
+            </div>
+            <div class="modal-buttons">
+                <button id="notionConnectBtn" class="confirm-btn">연결</button>
+                <button id="notionImportBtn" class="cancel-btn">JSON 가져오기</button>
+                <button id="notionDisconnectBtn" class="cancel-btn">연결 해제</button>
+                <button id="notionCloseBtn" class="cancel-btn">닫기</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Edit Task Modal -->
     <div id="editModal" class="modal">
         <div class="modal-content">
@@ -600,6 +627,7 @@
         </div>
     </div>
 
+    <script src="electron/apply.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

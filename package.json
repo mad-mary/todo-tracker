@@ -1,0 +1,36 @@
+{
+  "name": "todo-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "할일·타임박스·습관·생각 트래커 (노션 동기화 데스크톱 앱)",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/",
+    "dist": "electron-builder --mac dmg --universal --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.madmary.todotracker",
+    "productName": "todo-tracker",
+    "files": [
+      "index.html",
+      "app.js",
+      "styles.css",
+      "favicon.svg",
+      "electron/**/*",
+      "package.json"
+    ],
+    "directories": { "output": "dist" },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "dmg": { "title": "todo-tracker ${version}", "writeUpdateInfo": false },
+    "publish": null
+  }
+}
