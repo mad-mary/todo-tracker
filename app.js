@@ -1,5 +1,12 @@
 class TodoTracker {
     constructor() {
+        if (window.todoCloud) {
+            // 데스크톱 앱: 타이틀바를 숨긴 창이라 맨 위에 창 이동용 영역을 둔다
+            document.documentElement.classList.add('desktop');
+            const drag = document.createElement('div');
+            drag.className = 'desktop-drag-region';
+            document.body.prepend(drag);
+        }
         this.currentDate = this.formatDate(new Date());
         this.todos = this.loadFromLocalStorage();
         this.runningTimers = new Map(); // id → intervalId
@@ -107,6 +114,8 @@ class TodoTracker {
         }
         this.initDropZone();
         this.initTaskHistoryAutocomplete();
+        // 처음 열 때 타임라인을 지금 시간으로
+        if (this.tbIsToday()) { this.tbScrolledOnce = true; this.tbScrollToNow(); }
     }
 
     requestNotificationPermission() {
@@ -119,15 +128,19 @@ class TodoTracker {
         if (this.notifiedTasks.has(todo.id)) return;
 
         const elapsed = todo.elapsedTime + (Date.now() - todo.startTime);
-        if (elapsed < 3600000) return;
+        const limit = todo.estimatedMinutes ? todo.estimatedMinutes * 60000 : 3600000;
+        if (elapsed < limit) return;
 
         this.notifiedTasks.add(todo.id);
 
         if (!('Notification' in window) || Notification.permission !== 'granted') return;
 
         const taskName = this.truncate(todo.text, 40);
-        new Notification('⏰ 1시간 경과', {
-            body: `"${taskName}" 태스크가 1시간이 넘도록 진행 중입니다.`,
+        const title = todo.estimatedMinutes ? '예상 시간이 끝났어요' : '1시간이 지났어요';
+        new Notification(title, {
+            body: todo.estimatedMinutes
+                ? `"${taskName}" 예상 ${this.tbMinToStr(todo.estimatedMinutes)}를 다 썼어요.`
+                : `"${taskName}"을(를) 1시간 넘게 진행 중이에요.`,
             icon: '/favicon.svg',
             tag: `overdue-${todo.id}`
         });
@@ -191,6 +204,10 @@ class TodoTracker {
         // Hero elements
         this.heroSection = document.getElementById('heroSection') || document.querySelector('.hero-section');
         this.heroIdle = document.getElementById('heroIdle');
+        this.heroSection = document.getElementById('heroSection');
+        this.heroCountdown = document.getElementById('heroCountdown');
+        this.heroCdFill = document.getElementById('heroCdFill');
+        this.heroCdLabel = document.getElementById('heroCdLabel');
         this.heroActive = document.getElementById('heroActive');
         this.heroHoldState = document.getElementById('heroHoldState');
         this.heroTaskName = document.getElementById('heroTaskName');
@@ -388,6 +405,12 @@ class TodoTracker {
         }
 
         this.diaryFab.addEventListener('click', () => this.openDiaryModal());
+        document.getElementById('diaryFoldAdd')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.openDiaryModal();
+        });
+        this.tbInitBoardEvents();
         this.diaryModalClose.addEventListener('click', () => this.closeDiaryModal());
         this.diaryModalSubmit.addEventListener('click', () => this.submitDiaryModal());
         this.diaryModal.addEventListener('click', (e) => {
@@ -403,6 +426,7 @@ class TodoTracker {
     }
 
     switchView(view) {
+        if (view === 'timebox') view = 'daily'; // 타임박스는 할일 화면에 통합됨
         this.currentView = view;
         this.dailyTab.classList.remove('active');
         this.weeklyTab.classList.remove('active');
@@ -423,7 +447,8 @@ class TodoTracker {
             this.dailyTab.classList.add('active');
             this.dailyView.style.display = 'block';
             this.dateSelector.style.visibility = 'visible';
-            this.renderTbDailySummary();
+            this.tbRenderBoard();
+            if (!this.tbScrolledOnce && this.tbIsToday()) { this.tbScrolledOnce = true; this.tbScrollToNow(); }
         } else if (view === 'weekly') {
             this.weeklyTab.classList.add('active');
             this.weeklyView.style.display = 'block';
@@ -571,7 +596,7 @@ class TodoTracker {
 
         const totalCount = dates.reduce((sum, d) => sum + (this.diary[d]?.length || 0), 0);
         const countEl = document.getElementById('diaryFeedCount');
-        if (countEl) countEl.textContent = `${totalCount} entries`;
+        if (countEl) countEl.textContent = `${totalCount}개`;
 
         if (dates.length === 0) {
             feedEl.innerHTML = '<div class="diary-feed-empty">아직 기록이 없습니다<br><span>우측 하단 버튼을 눌러 첫 생각을 남겨보세요</span></div>';
@@ -580,8 +605,6 @@ class TodoTracker {
 
         const today = this.formatDate(new Date());
         const yesterday = this.formatDate(new Date(Date.now() - 86400000));
-        const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-
         dates.forEach(date => {
             const entries = [...this.diary[date]].sort((a, b) => b.id - a.id);
 
@@ -591,11 +614,11 @@ class TodoTracker {
             const dateHeader = document.createElement('div');
             dateHeader.className = 'diary-feed-date';
             const d = new Date(date + 'T00:00:00');
-            const monthStr = monthNames[d.getMonth()];
-            const dayStr = d.getDate();
-            if (date === today) dateHeader.textContent = `오늘 · ${monthStr} ${dayStr}`;
-            else if (date === yesterday) dateHeader.textContent = `어제 · ${monthStr} ${dayStr}`;
-            else dateHeader.textContent = `${monthStr} ${dayStr}`;
+            const DOW = ['일','월','화','수','목','금','토'];
+            const label = `${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
+            if (date === today) dateHeader.textContent = `오늘 · ${label}`;
+            else if (date === yesterday) dateHeader.textContent = `어제 · ${label}`;
+            else dateHeader.textContent = label;
             group.appendChild(dateHeader);
 
             entries.forEach(entry => {
@@ -814,7 +837,9 @@ class TodoTracker {
                             <div class="streak-card-top">
                                 ${h.todayDone
                                     ? '<span class="streak-today-badge">오늘 완료</span>'
-                                    : '<span class="streak-burning-badge">타오르는 중</span>'}
+                                    : h.streak > 0
+                                        ? '<span class="streak-burning-badge">이어가는 중</span>'
+                                        : '<span class="streak-idle-badge">오늘 아직</span>'}
                             </div>
                             <div class="streak-card-number ${h.streak > 0 ? '' : 'zero'}">
                                 ${h.streak > 0 ? h.stamp : '—'} ${h.streak}
@@ -1019,8 +1044,13 @@ class TodoTracker {
     }
 
     addTodo() {
-        const text = this.todoInput.value.trim();
+        let text = this.todoInput.value.trim();
         if (!text) return;
+        // "보고서 1h"처럼 쓰면 예상 시간으로 읽고, 없으면 선택한 칩 값을 쓴다
+        const parsedMin = this.tbParseTime(text);
+        const stripped = parsedMin > 0 ? this.tbStripTime(text) : text;
+        if (stripped) text = stripped;
+        const estimatedMinutes = parsedMin > 0 ? parsedMin : this.tbSelectedMin;
 
         const autoTagIds = this.autoAssignTagsFromText(text);
         const mergedTagIds = [...new Set([...this.selectedTagIds, ...autoTagIds])];
@@ -1035,7 +1065,8 @@ class TodoTracker {
             elapsedTime: 0,
             running: false,
             onHold: false,
-            holdHistory: []
+            holdHistory: [],
+            estimatedMinutes
         };
 
         this.getCurrentDateTodos().push(todo);
@@ -1530,11 +1561,24 @@ class TodoTracker {
         if (this.cloudConnected) this.cloudSyncNow(true);
         this.syncIntervalTimer = setInterval(() => this.cloudSyncNow(), 90 * 1000);
         window.addEventListener('focus', () => this.cloudSyncNow());
+        this.cloud.onCommand?.((name) => this.runCommand(name));
         this.cloud.onFlushRequest(async () => {
             clearTimeout(this.cloudDebounce);
             if (this.cloudConnected) await this.cloudSyncNow();
             this.cloud.flushed();
         });
+    }
+
+    runCommand(name) {
+        const views = { 'view-daily': 'daily', 'view-calendar': 'calendar', 'view-diary': 'diary', 'view-weekly': 'weekly' };
+        if (views[name]) return this.switchView(views[name]);
+        if (name === 'new-task') { this.switchView('daily'); this.todoInput.focus(); return; }
+        if (name === 'new-thought') return this.openDiaryModal();
+        if (name === 'prev-day') { this.switchView('daily'); return this.changeDate(-1); }
+        if (name === 'next-day') { this.switchView('daily'); return this.changeDate(1); }
+        if (name === 'today') { this.switchView('daily'); this.currentDate = this.formatDate(new Date()); this.setDateInput(); return this.render(); }
+        if (name === 'sync') return this.cloudSyncNow(true);
+        if (name === 'settings') return this.openSettingsModal();
     }
 
     cloudSnapshot() {
@@ -1725,7 +1769,22 @@ class TodoTracker {
         const dot = this.syncDot;
         if (!dot) return;
         dot.className = 'sync-dot';
-        if (!(this.cloud ? this.cloudConnected : this.gistToken)) return;
+        const label = document.getElementById('syncLabel');
+        const connected = this.cloud ? this.cloudConnected : this.gistToken;
+        if (label) {
+            label.textContent = connected && state === 'error' ? '동기화 실패' : '';
+            label.title = this.cloudLastError || '';
+        }
+        if (this.settingsBtn) {
+            const target = this.cloud ? '노션' : 'Gist';
+            const status = !connected ? '연결 안 됨'
+                : state === 'syncing' ? '동기화 중'
+                : state === 'error' ? `동기화 실패${this.cloudLastError ? `: ${this.cloudLastError}` : ''}`
+                : state === 'synced' ? `마지막 동기화 ${new Date().toTimeString().slice(0, 5)}`
+                : '연결됨';
+            this.settingsBtn.title = `${target} 동기화 설정 · ${status}`;
+        }
+        if (!connected) return;
         if (state) dot.classList.add(state);
     }
 
@@ -1936,9 +1995,31 @@ class TodoTracker {
         // Also update hero timer
         if (this.heroTimer && this.runningTodoId === id) {
             this.heroTimer.textContent = this.formatTimerDisplay(elapsed);
+            this.updateHeroCountdown(todo, elapsed);
         }
 
         this.checkOverdueNotification(todo);
+    }
+
+    // 예상 시간이 있으면 남은 시간·진행바, 넘기면 초과 시간을 보여준다
+    updateHeroCountdown(todo, elapsed) {
+        if (!this.heroCountdown) return;
+        const total = (todo.estimatedMinutes || 0) * 60000;
+        if (!total) { this.heroCountdown.style.display = 'none'; return; }
+        this.heroCountdown.style.display = '';
+        const remain = total - elapsed;
+        const over = remain < 0;
+        this.heroCountdown.classList.toggle('over', over);
+        this.heroCdFill.style.width = `${Math.min(100, Math.max(0, elapsed / total * 100))}%`;
+        const fmt = (ms) => {
+            const sec = Math.floor(Math.abs(ms) / 1000);
+            const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+            const pad = (n) => String(n).padStart(2, '0');
+            return h ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+        };
+        this.heroCdLabel.textContent = over
+            ? `예상 ${this.tbMinToStr(todo.estimatedMinutes)} · ${fmt(remain)} 초과`
+            : `예상 ${this.tbMinToStr(todo.estimatedMinutes)} · ${fmt(remain)} 남음`;
     }
 
     formatTimerDisplay(ms) {
@@ -2124,6 +2205,8 @@ class TodoTracker {
             }
         }
 
+        if (!this.focusTime) { this.updateHero(); return; } // 상단 요약 영역 제거됨
+
         let totalFocusTime = 0;
         let totalHoldTime = 0;
 
@@ -2174,6 +2257,10 @@ class TodoTracker {
         this.heroIdle.style.display = 'none';
         this.heroActive.style.display = 'none';
         this.heroHoldState.style.display = 'none';
+        if (this.heroSection) {
+            this.heroSection.classList.toggle('idle', runningTodos.length === 0 && !onHoldTodo);
+            this.heroSection.classList.toggle('state-hold', runningTodos.length === 0 && !!onHoldTodo);
+        }
 
         if (runningTodos.length > 0) {
             this.heroActive.style.display = 'flex';
@@ -2183,6 +2270,7 @@ class TodoTracker {
                 : primary.text;
             const elapsed = primary.elapsedTime + (Date.now() - primary.startTime);
             this.heroTimer.textContent = this.formatTimerDisplay(elapsed);
+            this.updateHeroCountdown(primary, elapsed);
         } else if (onHoldTodo) {
             this.heroHoldState.style.display = 'flex';
             this.heroHoldTaskName.textContent = onHoldTodo.text;
@@ -2216,14 +2304,13 @@ class TodoTracker {
         }
 
         if (backlogItems.length === 0) {
-            this.backlogList.innerHTML = '<div class="backlog-empty">No unresolved tasks</div>';
+            this.backlogList.innerHTML = '<div class="backlog-empty">밀린 할일이 없어요</div>';
             return;
         }
 
         this.backlogList.innerHTML = backlogItems.map(item => {
             const [, month, day] = item.date.split('-').map(Number);
-            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-            const dateLabel = `${months[month - 1]} ${day}`;
+            const dateLabel = `${month}월 ${day}일`;
             return `
                 <div class="backlog-item" data-date="${item.date}" data-todo-id="${item.id}" draggable="true" style="cursor:pointer;">
                     <div class="backlog-item-date">${dateLabel}</div>
@@ -2256,7 +2343,20 @@ class TodoTracker {
 
     renderTodoItem(todo) {
         const div = document.createElement('div');
-        div.className = `todo-item ${todo.completed ? 'completed' : ''} ${todo.running ? 'running' : ''} ${todo.onHold ? 'on-hold' : ''}`;
+        div.className = `todo-item ${todo.completed ? 'completed' : ''} ${todo.running ? 'running' : ''} ${todo.onHold ? 'on-hold' : ''} ${this.tbPlacingId === todo.id ? 'placing' : ''}`;
+        div.dataset.id = todo.id;
+        if (!todo.completed) {
+            // 타임라인으로 끌어서 배치
+            div.draggable = true;
+            div.addEventListener('dragstart', (e) => {
+                if (e.target.closest('input,textarea,button')) return;
+                this.tbDragId = todo.id;
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', String(todo.id));
+                setTimeout(() => div.classList.add('dragging'), 0);
+            });
+            div.addEventListener('dragend', () => div.classList.remove('dragging'));
+        }
         if (!todo.completed && !todo.running && !todo.onHold && todo.tags && todo.tags.length > 0) {
             const firstTag = this.tags.find(t => t.id === todo.tags[0]);
             if (firstTag) div.style.borderLeftColor = firstTag.color;
@@ -2294,9 +2394,17 @@ class TodoTracker {
 
         header.appendChild(textWrapper);
         if (!todo.completed) {
+            const estBadge = document.createElement('span');
+            estBadge.className = 'tb-schedule-badge est' + (todo.estimatedMinutes ? '' : ' unscheduled');
+            estBadge.textContent = todo.estimatedMinutes ? this.tbMinToStr(todo.estimatedMinutes) : '예상 시간';
+            estBadge.title = '예상 시간 바꾸기';
+            estBadge.onclick = e => { e.stopPropagation(); this.tbShowEstPicker(estBadge, todo.id); };
+            header.appendChild(estBadge);
+
             const tbBadge = document.createElement('span');
-            tbBadge.className = 'tb-schedule-badge' + (todo.scheduledAt ? '' : ' unscheduled');
-            tbBadge.textContent = todo.scheduledAt ? `⏱ ${todo.scheduledAt}` : '⏱ 배치';
+            tbBadge.className = 'tb-schedule-badge' + (todo.scheduledAt ? '' : ' unscheduled') + (this.tbPlacingId === todo.id ? ' active' : '');
+            tbBadge.textContent = todo.scheduledAt ? todo.scheduledAt : '배치';
+            tbBadge.title = todo.scheduledAt ? '타임라인에서 다시 배치' : '타임라인에 배치 (끌어다 놓아도 돼요)';
             tbBadge.onclick = e => { e.stopPropagation(); this.tbStartPlacingFromDaily(todo.id); };
             header.appendChild(tbBadge);
         }
@@ -2481,11 +2589,11 @@ class TodoTracker {
         this.updateStats();
         this.renderBacklog();
         this.renderDiary();
-        this.renderTbDailySummary();
+        this.tbRenderBoard();
     }
 
     renderTbDailySummary() {
-        const bar = document.getElementById('tbDailySummaryBar');
+        const bar = document.getElementById('tbDailySummaryBar'); // 통합 후에는 없음
         if (!bar) return;
         const todos = this.getCurrentDateTodos();
         const active = todos.filter(t => !t.completed);
@@ -2511,10 +2619,9 @@ class TodoTracker {
 
     tbStartPlacingFromDaily(todoId) {
         this.tbCurrentDate = this.currentDate;
-        this.tbPlacingId   = todoId;
-        this.switchView('timebox');
-        if (this.tbIsToday()) this.tbScrollToNow();
-        else document.getElementById('tbTlScroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+        this.tbPlacingId   = this.tbPlacingId === todoId ? null : todoId;
+        this.render();
+        if (this.tbPlacingId && this.tbIsToday()) this.tbScrollToNow();
     }
 
     getWeekDates() {
@@ -2668,7 +2775,7 @@ class TodoTracker {
 
     pfCategories() {
         return [
-            { id: 'delivery',     label: 'Delivery',     emoji: '⚙️',  color: '#1DB954',  dim: 'rgba(29,185,84,0.80)' },
+            { id: 'delivery',     label: 'Delivery',     emoji: '⚙️',  color: '#7CD992',  dim: 'rgba(124,217,146,0.80)' },
             { id: 'stakeholder',  label: 'Stakeholder',  emoji: '💬',  color: '#F59B23',  dim: 'rgba(245,155,35,0.80)' },
             { id: 'planning',     label: 'Planning',     emoji: '🗺️',  color: '#BB8FCE',  dim: 'rgba(187,143,206,0.80)' },
             { id: 'discovery',    label: 'Discovery',    emoji: '🔍',  color: '#45B7D1',  dim: 'rgba(69,183,209,0.80)' },
@@ -2707,6 +2814,7 @@ class TodoTracker {
         if (this.pfDonutChart) this.pfDonutChart.destroy();
         const ctx1 = document.getElementById('pfDonutChart');
         if (!ctx1) return;
+        if (window.Chart) Chart.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';
         this.pfDonutChart = new Chart(ctx1, {
             type: 'doughnut',
             data: {
@@ -2769,6 +2877,11 @@ class TodoTracker {
 
         const hl = document.getElementById('pfHeadline');
         const sub = document.getElementById('pfSub');
+        if (cats.every(c => !weekPct[c.id])) {
+            if (hl) hl.innerHTML = '이 기간에 완료한 할일이 없어요.';
+            if (sub) sub.textContent = '할일을 완료하면 업무 유형별 비중이 여기에 쌓여요.';
+            return;
+        }
         if (hl)  hl.innerHTML = `<span style="color:${topCat.color}">${topCat.label} 중심</span>의 한 주.<br>${topCat.label}에 ${topPct}% 집중했습니다.`;
         if (sub) {
             const diff = topPct - allTopPct;
@@ -2785,6 +2898,7 @@ class TodoTracker {
         const delta    = delivPct - allDeliv;
         const el = document.getElementById('pfInsightRow');
         if (!el) return;
+        if (cats.every(c => !weekPct[c.id])) { el.innerHTML = ''; return; }
         el.innerHTML = `
             <div class="pf-insight-card">
                 <div class="pf-insight-label">주요 업무</div>
@@ -2931,12 +3045,12 @@ class TodoTracker {
 
     TB_START = 6; TB_END = 23; TB_SLOT_PX = 44;
     TB_CATS = {
-        delivery:    '#1DB954', stakeholder: '#3B82F6',
+        delivery:    '#7CD992', stakeholder: '#3B82F6',
         planning:    '#F59B23', discovery:   '#A855F7',
         operations:  '#E84040', learning:    '#06B6D4',
     };
 
-    tbGetTasks()  { return this.todos[this.tbCurrentDate] || []; }
+    tbGetTasks()  { this.tbCurrentDate = this.currentDate; return this.todos[this.tbCurrentDate] || []; }
     tbIsToday()   { return this.tbCurrentDate === this.formatDate(new Date()); }
     tbIsPast()    { return this.tbCurrentDate < this.formatDate(new Date()); }
     tbIsFuture()  { return this.tbCurrentDate > this.formatDate(new Date()); }
@@ -2949,7 +3063,7 @@ class TodoTracker {
         const h = Math.floor(m/60), r = m%60;
         return r ? `${h}h ${r}m` : `${h}h`;
     }
-    tbCatColor(key) { return this.TB_CATS[key] || '#1DB954'; }
+    tbCatColor(key) { return this.TB_CATS[key] || '#7CD992'; }
     tbHexAlpha(hex, a) {
         const r=parseInt(hex.slice(1,3),16), g=parseInt(hex.slice(3,5),16), b=parseInt(hex.slice(5,7),16);
         return `rgba(${r},${g},${b},${a})`;
@@ -2975,11 +3089,35 @@ class TodoTracker {
     }
 
     // ── Render entry ──────────────────────────────────────────────────────────
-    tbRender() {
-        this.tbUpdateDateNav();
+    // 할일 화면과 통합: 목록과 타임라인을 함께 다시 그린다
+    tbRender() { this.render(); }
+
+    tbRenderBoard() {
+        if (!document.getElementById('tbTlGrid')) return;
+        this.tbCurrentDate = this.currentDate;
         this.tbUpdateCapacity();
-        this.tbRenderList();
         this.tbRenderTimeline();
+        this.tbUpdatePlacingUI();
+    }
+
+    tbInitBoardEvents() {
+        document.getElementById('tbAvailInput')?.addEventListener('change', e => {
+            this.tbAvailH = Math.max(1, Math.min(16, parseInt(e.target.value)||8));
+            e.target.value = this.tbAvailH;
+            this.tbUpdateCapacity();
+        });
+        document.getElementById('tbChips')?.addEventListener('click', e => {
+            const chip = e.target.closest('.tb-chip');
+            if (!chip) return;
+            document.querySelectorAll('#tbChips .tb-chip').forEach(c => c.classList.remove('tb-chip-sel'));
+            chip.classList.add('tb-chip-sel');
+            this.tbSelectedMin = parseInt(chip.dataset.m);
+        });
+        document.getElementById('tbPlacingCancel')?.addEventListener('click', () => this.tbCancelPlacing());
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && this.tbPlacingId) this.tbCancelPlacing();
+        });
+        this.tbInitSettingsModal();
     }
 
     // ── Date nav ──────────────────────────────────────────────────────────────
@@ -3123,12 +3261,12 @@ class TodoTracker {
 
     // ── Capacity ──────────────────────────────────────────────────────────────
     tbUpdateCapacity() {
-        const tasks = this.tbGetTasks();
+        const tasks = this.tbGetTasks().filter(t => !t.completed);
         const total = tasks.reduce((s,t) => s+(t.estimatedMinutes||0), 0);
         const avail = this.tbAvailH * 60;
         const pct   = total / avail;
         const capEl = document.getElementById('tbCapTotal');
-        if (capEl) capEl.innerHTML = `${this.tbMinToStr(total)} <span class="tb-muted">/ ${this.tbAvailH}h</span>`;
+        if (capEl) capEl.innerHTML = `${total ? this.tbMinToStr(total) : '0m'} <span class="tb-muted">/ ${this.tbAvailH}h</span>`;
         const pctEl = document.getElementById('tbCapPct');
         if (pctEl) pctEl.textContent = Math.round(pct*100) + '%';
         const fill = document.getElementById('tbCapFill');
@@ -3138,6 +3276,7 @@ class TodoTracker {
 
     // ── Task list ─────────────────────────────────────────────────────────────
     tbRenderList() {
+        if (!document.getElementById('tbTaskScroll')) return; // 통합 후에는 목록을 할일 화면이 그린다
         this.tbInitCalEvents();
         const tasks = this.tbGetTasks();
         const scheduled   = tasks.filter(t => t.scheduledAt);
@@ -3436,9 +3575,7 @@ class TodoTracker {
     }
     tbCancelPlacing() {
         this.tbPlacingId = null;
-        this.tbUpdatePlacingUI();
-        this.tbRenderTimeline();
-        this.tbRenderList();
+        this.render();
     }
 
     // ── Timeline ──────────────────────────────────────────────────────────────
@@ -3524,7 +3661,7 @@ class TodoTracker {
                 let splitCls   = isMulti ? (isFirst ? ' tb-block-split-top' : ' tb-block-split-bottom') : '';
 
                 const block = document.createElement('div');
-                block.className = `tb-block${t.completed?' done':''}${this.tbPomoTaskId===t.id?' pomo-running':''}${splitCls}`;
+                block.className = `tb-block${t.completed?' done':''}${t.running?' pomo-running':''}${t.onHold?' on-hold':''}${splitCls}`;
                 block.style.cssText = `top:${topPx}px;height:${hPx}px;background:${this.tbHexAlpha(color,t.completed?0.08:0.15)};border-left-color:${color};color:${color};left:calc(48px + 4px);right:4px;position:absolute;`;
 
                 if (isFirst) {
@@ -3534,17 +3671,17 @@ class TodoTracker {
                       <div class="tb-block-meta">${t.scheduledAt} · ${this.tbMinToStr(t.estimatedMinutes||30)}</div>
                       ${!isLast ? '<div class="tb-block-continues">→ 작업 불가 시간 후 이어짐</div>' : ''}
                       <button class="tb-block-rm" data-id="${t.id}">×</button>
-                      ${!t.completed ? `<button class="tb-block-play" data-id="${t.id}">▶</button>` : ''}`;
+                      ${!t.completed && !t.running ? `<button class="tb-block-play" data-id="${t.id}" title="${t.onHold ? '재개' : '시작'}">▶</button>` : ''}`;
 
                     block.addEventListener('click', e => {
                         if (e.target.classList.contains('tb-block-rm')) return;
                         grid.querySelectorAll('.tb-block').forEach(b => b.classList.remove('selected'));
                         block.classList.add('selected');
-                        const item = document.querySelector(`#timeboxView .tb-task-item[data-id="${t.id}"]`);
+                        const item = document.querySelector(`#todoList .todo-item[data-id="${t.id}"]`);
                         if (item) {
-                            item.style.background = 'rgba(29,185,84,.12)';
+                            item.classList.add('flash');
                             item.scrollIntoView({ block:'nearest', behavior:'smooth' });
-                            setTimeout(() => { item.style.background = ''; }, 1200);
+                            setTimeout(() => item.classList.remove('flash'), 1200);
                         }
                     });
                     block.addEventListener('dragstart', e => {
@@ -3562,7 +3699,7 @@ class TodoTracker {
                     if (playBtn) {
                         playBtn.addEventListener('click', e => {
                             e.stopPropagation();
-                            this.tbPomoStart(+e.currentTarget.dataset.id);
+                            this.tbStartFromTimeline(+e.currentTarget.dataset.id);
                         });
                     }
                 } else {
@@ -3596,7 +3733,14 @@ class TodoTracker {
         grid.appendChild(line);
     }
 
-    // ── Pomodoro ──────────────────────────────────────────────────────────────
+    // ── 타이머 (할일 집중 타이머로 통합) ─────────────────────────────────────────
+    tbStartFromTimeline(id) {
+        const t = this.getCurrentDateTodos().find(x => x.id === id);
+        if (!t || t.completed || t.running) return;
+        if (t.onHold) this.resumeTodo(id); else this.startTodo(id);
+    }
+
+    // 이전 뽀모도로 위젯(사용 안 함)
     tbPomoStart(taskId) {
         if (this.tbPomoTaskId) this.tbPomoStop(true);
         const task = this.tbGetTasks().find(t => t.id === taskId);

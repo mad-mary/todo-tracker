@@ -1,6 +1,6 @@
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, nativeImage } = require('electron');
 const secrets = require('./secrets');
 const { createClient, parsePageId } = require('./notion');
 const { ensureDatabases, checkPage, runSync } = require('./sync');
@@ -14,10 +14,13 @@ let win = null;
 let chain = Promise.resolve();
 let lastFullAt = 0;
 let flushed = false;
+let quitting = false;
+let closeTimer = null; // ⌘Q 등으로 앱 종료 중이면 창을 닫은 뒤 앱도 끝낸다
 
 const dataDir = () => app.getPath('userData');
 const configPath = () => path.join(dataDir(), 'notion-config.json');
 const statePath = () => path.join(dataDir(), 'notion-sync-state.json');
+const windowStatePath = () => path.join(dataDir(), 'window-state.json');
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -115,14 +118,82 @@ async function importJson() {
   }
 }
 
+// 창 크기·위치 기억. 저장된 위치가 지금 연결된 화면 밖이면 기본 위치로
+function loadWindowBounds() {
+  const saved = readJson(windowStatePath(), null);
+  const base = { width: 1280, height: 860 };
+  if (!saved || !saved.width || !saved.height) return base;
+  const visible = screen.getAllDisplays().some(({ workArea: a }) =>
+    saved.x >= a.x - 50 && saved.y >= a.y - 50 && saved.x + 100 <= a.x + a.width && saved.y + 50 <= a.y + a.height);
+  return visible ? saved : { width: saved.width, height: saved.height };
+}
+
+function saveWindowBounds() {
+  if (!win || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+  try { writeJson(windowStatePath(), win.getNormalBounds()); } catch { /* 저장 실패는 무시 */ }
+}
+
+// 메뉴 단축키 → 렌더러 명령
+function sendCommand(name) {
+  if (win && !win.isDestroyed()) win.webContents.send('app:command', name);
+}
+
+function buildMenu() {
+  const cmd = (label, accelerator, name) => ({ label, accelerator, click: () => sendCommand(name) });
+  const template = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about', label: 'todo-tracker 정보' },
+        { type: 'separator' },
+        cmd('노션 동기화 설정…', 'CmdOrCtrl+,', 'settings'),
+        { type: 'separator' },
+        { role: 'hide', label: '가리기' },
+        { role: 'hideOthers', label: '다른 앱 가리기' },
+        { type: 'separator' },
+        { role: 'quit', label: '종료' },
+      ],
+    },
+    {
+      label: '할일',
+      submenu: [
+        cmd('새 할일', 'CmdOrCtrl+N', 'new-task'),
+        cmd('새 생각 기록', 'CmdOrCtrl+Shift+N', 'new-thought'),
+        { type: 'separator' },
+        cmd('이전 날', 'CmdOrCtrl+[', 'prev-day'),
+        cmd('다음 날', 'CmdOrCtrl+]', 'next-day'),
+        cmd('오늘로', 'CmdOrCtrl+T', 'today'),
+        { type: 'separator' },
+        cmd('지금 동기화', 'CmdOrCtrl+R', 'sync'),
+      ],
+    },
+    { role: 'editMenu', label: '편집' },
+    {
+      label: '보기',
+      submenu: [
+        cmd('할일', 'CmdOrCtrl+1', 'view-daily'),
+        cmd('매일습관', 'CmdOrCtrl+2', 'view-calendar'),
+        cmd('매일생각', 'CmdOrCtrl+3', 'view-diary'),
+        cmd('포트폴리오', 'CmdOrCtrl+4', 'view-weekly'),
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '전체 화면' },
+        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools', label: '개발자 도구' }]),
+      ],
+    },
+    { role: 'windowMenu', label: '윈도우' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow() {
   win = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    ...loadWindowBounds(),
     minWidth: 380,
     minHeight: 500,
     title: 'todo-tracker',
     backgroundColor: '#121212',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 18 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -130,6 +201,11 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(ROOT, 'index.html'));
+
+  let boundsTimer = null;
+  const queueSave = () => { clearTimeout(boundsTimer); boundsTimer = setTimeout(saveWindowBounds, 400); };
+  win.on('resize', queueSave);
+  win.on('move', queueSave);
 
   // 바깥 링크는 기본 브라우저로
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -144,10 +220,11 @@ function createWindow() {
 
   // 닫기 전에 아직 안 올린 변경을 노션에 올린다(최대 8초)
   win.on('close', (e) => {
+    saveWindowBounds();
     if (flushed || process.env.TODO_TRACKER_NO_FLUSH) return;
     e.preventDefault();
     win.webContents.send('cloud:flush');
-    setTimeout(() => { flushed = true; if (win && !win.isDestroyed()) win.close(); }, 8000);
+    closeTimer = setTimeout(finishClose, 8000);
   });
   win.on('closed', () => { win = null; });
 
@@ -179,10 +256,15 @@ ipcMain.handle('cloud:connect', (_e, payload) => connect(payload || {}));
 ipcMain.handle('cloud:disconnect', () => disconnect());
 ipcMain.handle('cloud:sync', (_e, snapshot, opts) => sync(snapshot, opts));
 ipcMain.handle('cloud:import-json', () => importJson());
-ipcMain.on('cloud:flushed', () => {
+function finishClose() {
+  clearTimeout(closeTimer);
+  if (flushed) return;
   flushed = true;
   if (win && !win.isDestroyed()) win.close();
-});
+  if (quitting) app.quit();
+}
+ipcMain.on('cloud:flushed', finishClose);
+app.on('before-quit', () => { quitting = true; });
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -193,6 +275,11 @@ if (!app.requestSingleInstanceLock()) {
     win.focus();
   });
   app.whenReady().then(() => {
+    buildMenu();
+    if (process.platform === 'darwin' && !app.isPackaged) {
+      const icon = nativeImage.createFromPath(path.join(ROOT, 'build', 'icon.png'));
+      if (!icon.isEmpty()) app.dock.setIcon(icon);
+    }
     createWindow();
     app.on('activate', () => {
       if (!win) { flushed = false; createWindow(); }

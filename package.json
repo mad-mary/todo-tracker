@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/",
-    "dist": "electron-builder --mac dmg --universal --publish never"
+    "dist": "electron-builder --mac dmg --universal --publish never",
+    "icon": "electron scripts/render-icon.js"
   },
   "devDependencies": {
     "electron": "^45.0.0",
@@ -24,13 +25,19 @@
       "electron/**/*",
       "package.json"
     ],
-    "directories": { "output": "dist" },
+    "directories": {
+      "output": "dist"
+    },
     "mac": {
       "category": "public.app-category.productivity",
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "icon": "build/icon.png"
     },
-    "dmg": { "title": "todo-tracker ${version}", "writeUpdateInfo": false },
+    "dmg": {
+      "title": "todo-tracker ${version}",
+      "writeUpdateInfo": false
+    },
     "publish": null
   }
 }

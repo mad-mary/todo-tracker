@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld('todoCloud', {
   importJson: () => ipcRenderer.invoke('cloud:import-json'),
   onFlushRequest: (cb) => ipcRenderer.on('cloud:flush', () => cb()),
   flushed: () => ipcRenderer.send('cloud:flushed'),
+  onCommand: (cb) => ipcRenderer.on('app:command', (_e, name) => cb(name)),
 });
