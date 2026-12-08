@@ -12,4 +12,11 @@ contextBridge.exposeInMainWorld('todoCloud', {
   notify: (payload) => ipcRenderer.send('app:notify', payload),
   onNotificationClick: (cb) => ipcRenderer.on('app:notification-click', (_e, id) => cb(id)),
   loginItem: (value) => ipcRenderer.invoke('app:login-item', value),
+  calStatus: () => ipcRenderer.invoke('cal:status'),
+  calConnect: (url) => ipcRenderer.invoke('cal:connect', url),
+  calDisconnect: () => ipcRenderer.invoke('cal:disconnect'),
+  calMacConnect: () => ipcRenderer.invoke('cal:mac-connect'),
+  calMacCalendars: () => ipcRenderer.invoke('cal:mac-calendars'),
+  calSetCalendars: (ids) => ipcRenderer.invoke('cal:set-calendars', ids),
+  calEvents: (fromIso, toIso, fresh) => ipcRenderer.invoke('cal:events', fromIso, toIso, fresh),
 });

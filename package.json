@@ -7,8 +7,9 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/",
-    "dist": "electron-builder --mac dmg --universal --publish never",
-    "icon": "electron scripts/render-icon.js"
+    "dist": "sh scripts/build-cal-helper.sh && electron-builder --mac dmg --universal --publish never",
+    "icon": "electron scripts/render-icon.js",
+    "cal-helper": "sh scripts/build-cal-helper.sh"
   },
   "devDependencies": {
     "electron": "^45.0.0",
@@ -32,12 +33,25 @@
       "category": "public.app-category.productivity",
       "identity": "-",
       "hardenedRuntime": false,
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "NSCalendarsUsageDescription": "회의 일정을 타임라인에 표시하고, 빈 시간에 할일을 배치하려고 캘린더를 읽어요.",
+        "NSCalendarsFullAccessUsageDescription": "회의 일정을 타임라인에 표시하고, 빈 시간에 할일을 배치하려고 캘린더를 읽어요."
+      }
     },
     "dmg": {
       "title": "todo-tracker ${version}",
       "writeUpdateInfo": false
     },
-    "publish": null
+    "publish": null,
+    "extraResources": [
+      {
+        "from": "build/bin/cal-helper",
+        "to": "cal-helper"
+      }
+    ]
+  },
+  "dependencies": {
+    "ical.js": "^2.2.1"
   }
 }

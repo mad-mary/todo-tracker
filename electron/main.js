@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, nativeImage, N
 const secrets = require('./secrets');
 const { createClient, parsePageId } = require('./notion');
 const { ensureDatabases, checkPage, runSync } = require('./sync');
+const calendar = require('./calendar');
 
 const ROOT = path.join(__dirname, '..');
 // 개발용: 별도 데이터 폴더로 실행(실제 앱 데이터와 섞이지 않게)
@@ -159,6 +160,113 @@ ipcMain.on('app:notify', (_e, { id, title, body }) => {
   });
   n.on('close', done);
   n.show();
+});
+
+// 구글 캘린더(비공개 iCal 주소, 암호화 저장). 마지막으로 받은 캘린더도 암호화해 둔다
+const CAL_FILE = 'calendar-ical.bin';
+const CAL_CACHE_FILE = 'calendar-cache.bin';
+calendar.setStore({
+  load: () => secrets.loadSecret(dataDir(), CAL_CACHE_FILE),
+  save: (text) => secrets.saveSecret(dataDir(), CAL_CACHE_FILE, text),
+});
+// 일정 출처: 'mac'(맥 캘린더 앱) 또는 'ical'(비공개 iCal 주소)
+const calConfigPath = () => path.join(dataDir(), 'calendar-config.json');
+function readCalConfig() {
+  try { return JSON.parse(fs.readFileSync(calConfigPath(), 'utf8')); } catch { return {}; }
+}
+function writeCalConfig(cfg) { fs.writeFileSync(calConfigPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 }); }
+
+const { execFile } = require('node:child_process');
+const helperPath = () => (app.isPackaged
+  ? path.join(process.resourcesPath, 'cal-helper')
+  : path.join(ROOT, 'build', 'bin', 'cal-helper'));
+function runHelper(args, timeout = 20000) {
+  return new Promise((resolve) => {
+    execFile(helperPath(), args, { timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      try { resolve(JSON.parse(String(stdout).trim().split('\n').pop())); }
+      catch { resolve({ status: 'error', error: err ? err.message : '맥 캘린더를 읽지 못했어요' }); }
+    });
+  });
+}
+const MAC_DENIED = '맥 캘린더 접근이 꺼져 있어요. 시스템 설정 → 개인정보 보호 및 보안 → 캘린더에서 todo-tracker를 켜요.';
+const macError = (r) => (r.status === 'error' ? r.error : r.status === 'notDetermined' ? '"맥 캘린더 연결"을 눌러 접근을 허용해요.' : MAC_DENIED);
+
+ipcMain.handle('cal:status', async () => {
+  const cfg = readCalConfig();
+  if (cfg.source === 'mac') {
+    const r = await runHelper(['status']);
+    return { connected: true, source: 'mac', macStatus: r.status };
+  }
+  return { connected: Boolean(await secrets.loadSecret(dataDir(), CAL_FILE)), source: 'ical' };
+});
+ipcMain.handle('cal:mac-connect', async () => {
+  const r = await runHelper(['request'], 130000);
+  if (r.status !== 'authorized') return { ok: false, status: r.status, error: macError(r) === MAC_DENIED ? MAC_DENIED : macError(r) };
+  const list = await runHelper(['calendars']);
+  const cfg = readCalConfig();
+  const calendars = list.calendars || [];
+  const ids = cfg.source === 'mac' && Array.isArray(cfg.calendars)
+    ? cfg.calendars
+    : calendars.filter((c) => !c.subscribed).map((c) => c.id);
+  writeCalConfig({ source: 'mac', calendars: ids });
+  return { ok: true, calendars, selected: ids };
+});
+ipcMain.handle('cal:mac-calendars', async () => {
+  const list = await runHelper(['calendars']);
+  return { ok: list.status === 'authorized', calendars: list.calendars || [], selected: readCalConfig().calendars || [] };
+});
+ipcMain.handle('cal:set-calendars', (_e, ids) => {
+  const cfg = readCalConfig();
+  writeCalConfig({ ...cfg, calendars: Array.isArray(ids) ? ids : [] });
+  return { ok: true };
+});
+ipcMain.handle('cal:connect', async (_e, rawUrl) => {
+  const url = calendar.validateUrl(rawUrl);
+  if (!url) return { ok: false, error: 'https로 시작하는 iCal 주소를 붙여넣어요.' };
+  calendar.clearCache();
+  secrets.clearSecret(dataDir(), CAL_CACHE_FILE);
+  const now = new Date();
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const to = new Date(from.getTime() + 7 * 86400000);
+  try {
+    const r = await calendar.loadEvents(url, from, to, true);
+    await secrets.saveSecret(dataDir(), CAL_FILE, url);
+    writeCalConfig({ source: 'ical' });
+    return { ok: true, weekCount: r.events.length };
+  } catch (err) {
+    // 구글이 잠시 막은 경우(429)는 주소를 저장해 두고 나중에 다시 시도한다
+    if (err.status === 429 && /google\.com$/.test(new URL(url).hostname)) {
+      await secrets.saveSecret(dataDir(), CAL_FILE, url);
+      writeCalConfig({ source: 'ical' });
+      return { ok: true, pending: true, error: err.message };
+    }
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('cal:disconnect', () => {
+  secrets.clearSecret(dataDir(), CAL_FILE);
+  secrets.clearSecret(dataDir(), CAL_CACHE_FILE);
+  calendar.clearCache();
+  fs.rmSync(calConfigPath(), { force: true });
+  return { ok: true };
+});
+ipcMain.handle('cal:events', async (_e, fromIso, toIso, fresh) => {
+  const cfg = readCalConfig();
+  if (cfg.source === 'mac') {
+    const ids = Array.isArray(cfg.calendars) ? cfg.calendars : [];
+    if (!ids.length) return { ok: true, connected: true, source: 'mac', events: [], error: '가져올 캘린더를 하나 이상 골라요.' };
+    const r = await runHelper(['events', fromIso, toIso, ids.join(',')]);
+    if (r.status !== 'authorized') return { ok: false, connected: true, source: 'mac', error: macError(r), events: [] };
+    return { ok: true, connected: true, source: 'mac', events: r.events || [] };
+  }
+  const url = await secrets.loadSecret(dataDir(), CAL_FILE);
+  if (!url) return { ok: false, connected: false, events: [] };
+  try {
+    const r = await calendar.loadEvents(url, new Date(fromIso), new Date(toIso), Boolean(fresh));
+    return { ok: true, connected: true, events: r.events, error: r.error, stale: r.stale };
+  } catch (err) {
+    return { ok: false, connected: true, error: err.message, events: [] };
+  }
 });
 
 // 로그인 시 자동 실행

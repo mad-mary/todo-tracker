@@ -36,4 +36,17 @@ function clearToken(userDataDir) {
   fs.rmSync(tokenPath(userDataDir), { force: true });
 }
 
-module.exports = { saveToken, loadToken, clearToken };
+// 다른 비밀값(예: 캘린더 iCal 주소)도 같은 방식으로 암호화해 둔다
+async function saveSecret(userDataDir, file, value) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('이 맥에서 암호화 저장을 쓸 수 없어요.');
+  fs.writeFileSync(path.join(userDataDir, file), await safeStorage.encryptStringAsync(value), { mode: 0o600 });
+}
+async function loadSecret(userDataDir, file) {
+  try {
+    const { result } = await safeStorage.decryptStringAsync(fs.readFileSync(path.join(userDataDir, file)));
+    return result;
+  } catch { return null; }
+}
+function clearSecret(userDataDir, file) { fs.rmSync(path.join(userDataDir, file), { force: true }); }
+
+module.exports = { saveToken, loadToken, clearToken, saveSecret, loadSecret, clearSecret };

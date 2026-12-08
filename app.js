@@ -122,16 +122,23 @@ class TodoTracker {
     // ── 알림: 퇴근 전 마무리 + 타임라인 배치 시간 (데스크톱 앱 전용) ──────────
 
     notifInit() {
-        const defaults = { wrapOn: true, wrapTime: '18:00', wrapDays: [1, 2, 3, 4, 5], slotOn: true, slotLead: 0 };
+        const defaults = { wrapOn: true, wrapTime: '18:00', wrapDays: [1, 2, 3, 4, 5], slotOn: true, slotLead: 0, autoPlaceOn: true, autoTime: '08:30' };
         let saved = {};
         try { saved = JSON.parse(localStorage.getItem('todoTrackerNotif') || '{}'); } catch {}
         this.notifSettings = { ...defaults, ...saved };
         try { this.notifFired = JSON.parse(localStorage.getItem('todoTrackerNotifFired') || '{}'); } catch { this.notifFired = {}; }
         this.initWrapModal();
+        this.calEvents = [];
+        document.getElementById('tbAutoPlaceBtn')?.addEventListener('click', () => this.tbAutoPlaceClick());
         if (!this.cloud?.notify) {
             document.getElementById('notifSettings')?.remove();
+            document.getElementById('calSettings')?.remove();
             return;
         }
+        this.initCalSettingsUI();
+        this.calRefresh();
+        this.calTimer = setInterval(() => this.calRefresh(), 15 * 60 * 1000);
+        window.addEventListener('focus', () => { if (Date.now() - (this.calLoadedAt || 0) > 5 * 60 * 1000) this.calRefresh(); });
         this.cloud.onNotificationClick((id) => this.notifHandleClick(id));
         this.initNotifSettingsUI();
         this.notifTick();
@@ -175,6 +182,14 @@ class TodoTracker {
             }
         }
 
+        // 매일 아침 한 번: 배치 안 된 할일을 빈 시간에 자동 배치(캘린더를 한 번은 읽은 뒤에)
+        if (s.autoPlaceOn && this.calTried && nowMin >= toMin(s.autoTime)
+            && localStorage.getItem('todoTrackerAutoPlaced') !== today) {
+            localStorage.setItem('todoTrackerAutoPlaced', today);
+            const n = this.tbAutoPlace(today);
+            if (n > 0) this.notifSend(`placed|${today}`, `오늘 할일 ${n}개를 배치했어요`, '회의와 작업 불가 시간을 피해서 빈 시간에 넣었어요. 누르면 타임라인을 봐요.');
+        }
+
         if (s.wrapOn && s.wrapDays.includes(now.getDay()) && inWindow(toMin(s.wrapTime))) {
             const left = (this.todos[today] || []).filter(t => !t.completed).length;
             this.notifSend(`wrap|${today}`, '오늘 마무리할 시간이에요',
@@ -192,7 +207,204 @@ class TodoTracker {
             if (todoId) this.tbStartFromTimeline(Number(todoId));
         } else if (kind === 'wrap') {
             this.openWrapModal();
+        } else if (kind === 'placed') {
+            this.currentDate = date;
+            this.setDateInput();
+            this.switchView('daily');
+            this.render();
+            this.tbScrollToNow?.();
         }
+    }
+
+    // ── 구글 캘린더 + 자동 배치 ──────────
+
+    async calRefresh(fresh = false) {
+        if (!this.cloud?.calEvents) return;
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const from = new Date(today.getTime() - 7 * 86400000);
+        const to = new Date(today.getTime() + 15 * 86400000);
+        try {
+            const r = await this.cloud.calEvents(from.toISOString(), to.toISOString(), fresh);
+            this.calConnected = r.connected;
+            this.calSource = r.source || (r.connected ? 'ical' : null);
+            this.calError = r.error || null;
+            this.calStale = Boolean(r.stale);
+            if (r.ok) { this.calEvents = r.events; if (!r.stale) this.calLoadedAt = Date.now(); }
+            else if (!r.connected) this.calEvents = [];
+        } catch (err) {
+            this.calError = err.message;
+        }
+        this.calTried = true;
+        this.calRenderStatus?.();
+        if (this.currentView === 'daily') this.tbRenderBoard();
+        this.notifTick();
+    }
+
+    // 그날 일정을 타임라인 범위로 잘라 {label, start, end, cal} 로
+    calBlocksFor(date) {
+        if (!this.calEvents?.length) return [];
+        const dayStart = new Date(date + 'T00:00:00').getTime();
+        const lo = this.TB_START * 60, hi = this.TB_END * 60;
+        const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        const out = [];
+        for (const ev of this.calEvents) {
+            const s = Math.round((new Date(ev.start).getTime() - dayStart) / 60000);
+            const e = Math.round((new Date(ev.end).getTime() - dayStart) / 60000);
+            const cs = Math.max(s, lo), ce = Math.min(e, hi);
+            if (ce <= cs) continue;
+            out.push({ label: ev.title, start: hhmm(cs), end: hhmm(ce), cal: true });
+        }
+        return out;
+    }
+
+    // 배치 안 된 미완료 할일을 목록 순서대로 빈 시간(30분 단위)에 넣는다. 넣은 개수를 돌려준다
+    tbAutoPlace(date = this.currentDate) {
+        const todayStr = this.formatDate(new Date());
+        if (date < todayStr) return 0;
+        const todos = this.todos[date] || [];
+        const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+        const now = new Date();
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        let floor = toMin(this.notifSettings?.autoTime || '09:00');
+        if (date === todayStr) floor = Math.max(floor, Math.ceil(nowMin / 30) * 30);
+        const end = this.TB_END * 60;
+
+        const blocked = this.tbGetTodayBlocked(date).map(b => [toMin(b.start), toMin(b.end)]);
+        const busy = [];
+        for (const t of todos) {
+            if (t.scheduledAt) {
+                for (const seg of this.tbGetSegments(t.scheduledAt, t.estimatedMinutes || 30, date)) busy.push([seg.startMin, seg.startMin + seg.durationMin]);
+            } else if (t.running && date === todayStr) {
+                const left = Math.max(15, (t.estimatedMinutes || 30) - Math.round((t.elapsedTime + (Date.now() - t.startTime)) / 60000));
+                busy.push([nowMin, nowMin + left]);
+                floor = Math.max(floor, Math.ceil((nowMin + left) / 30) * 30);
+            }
+        }
+        const overlaps = (a, b) => a[0] < b[1] && b[0] < a[1];
+
+        let placed = 0;
+        for (const t of todos) {
+            if (t.completed || t.running || t.scheduledAt) continue;
+            const est = t.estimatedMinutes || 30;
+            for (let s = floor; s + 1 <= end; s += 30) {
+                if (blocked.some(b => s >= b[0] && s < b[1])) continue;
+                const segs = this.tbGetSegments(hhmm(s), est, date);
+                const last = segs[segs.length - 1];
+                if (!last || last.startMin + last.durationMin > end) break;
+                const ranges = segs.map(g => [g.startMin, g.startMin + g.durationMin]);
+                if (ranges.some(r => busy.some(b => overlaps(r, b)))) continue;
+                t.scheduledAt = hhmm(s);
+                busy.push(...ranges);
+                placed += 1;
+                break;
+            }
+        }
+        if (placed) { this.saveToLocalStorage(); this.render(); }
+        return placed;
+    }
+
+    tbAutoPlaceClick() {
+        const btn = document.getElementById('tbAutoPlaceBtn');
+        const pending = (this.todos[this.currentDate] || []).filter(t => !t.completed && !t.running && !t.scheduledAt).length;
+        let msg;
+        if (this.currentDate < this.formatDate(new Date())) msg = '지난 날짜예요';
+        else if (!pending) msg = '배치할 할일이 없어요';
+        else {
+            const n = this.tbAutoPlace(this.currentDate);
+            msg = n ? `${n}개 배치했어요` : '빈 시간이 없어요';
+        }
+        if (!btn) return;
+        clearTimeout(this.tbAutoPlaceMsgTimer);
+        btn.textContent = msg;
+        this.tbAutoPlaceMsgTimer = setTimeout(() => { btn.textContent = '자동 배치'; }, 2000);
+    }
+
+    initCalSettingsUI() {
+        const $ = (id) => document.getElementById(id);
+        const s = this.notifSettings;
+        const save = () => this.notifSaveSettings();
+        $('autoPlaceOn').checked = s.autoPlaceOn;
+        $('autoPlaceTime').value = s.autoTime;
+        $('autoPlaceOn').addEventListener('change', e => { s.autoPlaceOn = e.target.checked; save(); });
+        $('autoPlaceTime').addEventListener('change', e => { if (e.target.value) { s.autoTime = e.target.value; save(); } });
+
+        this.calRenderStatus = () => {
+            const text = $('calStatusText');
+            if (!text) return;
+            const today = this.formatDate(new Date());
+            const from = this.calSource === 'mac' ? '맥 캘린더' : 'iCal 주소';
+            if (!this.calConnected) text.textContent = '연결 안 됨';
+            else if (this.calSource === 'mac') text.textContent = this.calError ? this.calError : `${from} 연결됨 · 오늘 일정 ${this.calBlocksFor(today).length}개`;
+            else if (this.calStale) text.textContent = `연결됨 · 오늘 일정 ${this.calBlocksFor(today).length}개 (마지막으로 받은 일정) · ${this.calError}`;
+            else if (this.calError) text.textContent = `주소는 저장했어요. ${this.calError}`;
+            else text.textContent = `연결됨 · 오늘 일정 ${this.calBlocksFor(today).length}개`;
+            $('calDisconnectBtn').style.display = this.calConnected ? '' : 'none';
+            $('calMacBtn').textContent = this.calSource === 'mac' ? '캘린더 다시 불러오기' : '맥 캘린더 연결';
+            if (this.calSource !== 'mac') $('calMacList').innerHTML = '';
+            $('calUrlInput').placeholder = this.calConnected ? '저장됨 · 바꾸려면 새 주소를 붙여넣어요' : 'https://calendar.google.com/calendar/ical/.../basic.ics';
+        };
+        $('calConnectBtn').addEventListener('click', async () => {
+            const url = $('calUrlInput').value.trim();
+            if (!url) { $('calStatusText').textContent = '주소를 붙여넣어요'; return; }
+            $('calStatusText').textContent = '확인하는 중…';
+            const r = await this.cloud.calConnect(url);
+            if (!r.ok) { $('calStatusText').textContent = r.error; return; }
+            $('calUrlInput').value = '';
+            if (r.pending) {
+                this.calConnected = true; this.calError = r.error; this.calStale = false; this.calTried = true;
+                this.calRenderStatus();
+                return;
+            }
+            await this.calRefresh(true);
+        });
+        const renderMacList = (calendars, selected) => {
+            const box = $('calMacList');
+            box.innerHTML = '';
+            const sel = new Set(selected);
+            calendars.forEach(c => {
+                const label = document.createElement('label');
+                label.className = 'notif-check cal-item';
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = sel.has(c.id);
+                cb.addEventListener('change', async () => {
+                    cb.checked ? sel.add(c.id) : sel.delete(c.id);
+                    await this.cloud.calSetCalendars([...sel]);
+                    await this.calRefresh(true);
+                });
+                const name = document.createElement('span');
+                name.textContent = `${c.title}`;
+                const src = document.createElement('span');
+                src.className = 'cal-src';
+                src.textContent = c.source;
+                label.append(cb, name, src);
+                box.appendChild(label);
+            });
+        };
+        this.calRenderMacList = async () => {
+            if (this.calSource !== 'mac') return;
+            const r = await this.cloud.calMacCalendars();
+            if (r.ok) renderMacList(r.calendars, r.selected);
+        };
+        $('calMacBtn').addEventListener('click', async () => {
+            $('calStatusText').textContent = '맥 캘린더 접근을 확인하는 중…';
+            const r = await this.cloud.calMacConnect();
+            if (!r.ok) { $('calStatusText').textContent = r.error; return; }
+            renderMacList(r.calendars, r.selected);
+            await this.calRefresh(true);
+        });
+        $('calDisconnectBtn').addEventListener('click', async () => {
+            await this.cloud.calDisconnect();
+            this.calEvents = [];
+            await this.calRefresh();
+        });
+        this.calRenderStatus();
+        this.cloud.calStatus().then(st => {
+            this.calSource = st.connected ? st.source : null;
+            this.calRenderStatus();
+            this.calRenderMacList();
+        });
     }
 
     initNotifSettingsUI() {
@@ -3683,13 +3895,14 @@ class TodoTracker {
 
     tbTimeToMin(str) { const [h,m] = str.split(':').map(Number); return h*60+m; }
 
-    tbGetTodayBlocked() {
-        const dow = new Date(this.tbCurrentDate + 'T00:00:00').getDay();
-        return this.tbBlocked.filter(b => b.days.includes(dow));
+    // 고정 작업 불가 시간 + 구글 캘린더 일정
+    tbGetTodayBlocked(date = this.tbCurrentDate) {
+        const dow = new Date(date + 'T00:00:00').getDay();
+        return [...this.tbBlocked.filter(b => b.days.includes(dow)), ...this.calBlocksFor(date)];
     }
 
-    tbGetSegments(startTimeStr, durationMin) {
-        const sorted = this.tbGetTodayBlocked()
+    tbGetSegments(startTimeStr, durationMin, date = this.tbCurrentDate) {
+        const sorted = this.tbGetTodayBlocked(date)
             .map(b => ({ s: this.tbTimeToMin(b.start), e: this.tbTimeToMin(b.end) }))
             .sort((a,b) => a.s - b.s);
         let cur = this.tbTimeToMin(startTimeStr), rem = durationMin;
@@ -3898,9 +4111,13 @@ class TodoTracker {
             const startPx = (this.tbTimeToMin(b.start) - this.TB_START*60) / 30 * this.TB_SLOT_PX;
             const hPx     = (this.tbTimeToMin(b.end) - this.tbTimeToMin(b.start)) / 30 * this.TB_SLOT_PX;
             const overlay = document.createElement('div');
-            overlay.className = 'tb-blocked-overlay';
+            overlay.className = 'tb-blocked-overlay' + (b.cal ? ' cal' : '');
             overlay.style.cssText = `top:${startPx}px;height:${hPx}px;left:calc(48px + 4px);right:4px;position:absolute;`;
-            overlay.innerHTML = `<span class="tb-blocked-overlay-lbl">${b.label}</span>`;
+            const lbl = document.createElement('span');
+            lbl.className = 'tb-blocked-overlay-lbl';
+            lbl.textContent = b.cal ? `${b.start} ${b.label}` : b.label;
+            overlay.appendChild(lbl);
+            if (b.cal) overlay.title = `${b.start}–${b.end} ${b.label}`;
             grid.appendChild(overlay);
         });
 

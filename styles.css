@@ -3885,3 +3885,24 @@ input:focus, textarea:focus { outline: none; border-color: var(--green) !importa
 .wrap-add-row input { flex: 1; background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; font-size: 13px; font-family: inherit; }
 #wrapReflection { background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); padding: 8px 10px; font-size: 13px; font-family: inherit; resize: vertical; }
 .wrap-modal .modal-buttons { margin-top: 20px; }
+
+/* ── 구글 캘린더 일정 ── */
+.tb-blocked-overlay.cal { background: rgba(108, 182, 255, 0.10); border-left: 2px solid var(--blue); z-index: 1; }
+.tb-blocked-overlay.cal .tb-blocked-overlay-lbl { color: var(--blue); }
+.notif-btns { display: flex; gap: 6px; }
+#calStatusText { font-size: 12px; color: var(--text-muted); }
+.tb-blocked-overlay.cal .tb-blocked-overlay-lbl { text-transform: none; letter-spacing: 0; }
+
+/* ── 모달: 화면보다 길면 모달 안에서 스크롤, 뒤 화면은 고정 ── */
+.modal { overflow-y: auto; overscroll-behavior: contain; align-items: flex-start; padding: 48px 16px 32px; box-sizing: border-box; }
+.modal .modal-content { margin: auto; flex-shrink: 0; }
+html:has(.modal.active) body { overflow: hidden; }
+html:has(.modal.active) { overflow: hidden; }
+.notif-label { font-size: 13px; color: var(--text); }
+.cal-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
+.cal-item { font-size: 12px; }
+.cal-src { color: var(--text-faint); margin-left: 6px; font-size: 11px; }
+.cal-ical summary { font-size: 12px; color: var(--text-muted); cursor: pointer; padding: 4px 0; }
+.cal-ical[open] { display: flex; flex-direction: column; gap: 8px; }
+.notif-row button { white-space: nowrap; flex-shrink: 0; }
+#calStatusText { flex: 1; min-width: 0; }

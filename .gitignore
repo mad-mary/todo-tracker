@@ -3,3 +3,4 @@ todo-tracker.json
 gist-backup-*.json
 node_modules/
 dist/
+build/bin/

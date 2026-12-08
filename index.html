@@ -127,7 +127,8 @@
                     </div>
                     <div class="tb-cap-track"><div class="tb-cap-fill" id="tbCapFill" style="width:0%"></div></div>
                 </div>
-                <button class="tb-settings-btn" id="tbSettingsBtn" title="작업 불가 시간 설정">작업 불가 시간</button>
+                <button class="tb-settings-btn" id="tbAutoPlaceBtn" title="배치 안 된 할일을 빈 시간에 넣어요">자동 배치</button>
+                            <button class="tb-settings-btn" id="tbSettingsBtn" title="작업 불가 시간 설정">작업 불가 시간</button>
                 <div class="tb-cap-avail">
                     <span class="tb-cap-avail-label">가용</span>
                     <input class="tb-cap-avail-input" id="tbAvailInput" type="number" min="1" max="16" value="8">
@@ -434,6 +435,33 @@
             <div class="sync-status-row" id="notionStatusRow" style="display:none;">
                 <span class="sync-status-text" id="notionStatusText"></span>
             </div>
+            <div class="notif-settings" id="calSettings">
+                <h3>캘린더</h3>
+                <div class="notif-row">
+                    <span class="notif-label">맥 캘린더 앱에서 가져오기</span>
+                    <button id="calMacBtn" class="cancel-btn">맥 캘린더 연결</button>
+                </div>
+                <div class="field-hint">맥 캘린더 앱에 회사 구글 계정이 추가돼 있어야 해요. 처음 한 번 캘린더 접근 허용 창이 떠요.</div>
+                <div id="calMacList" class="cal-list"></div>
+                <details class="cal-ical">
+                    <summary>iCal 주소로 연결</summary>
+                    <div class="edit-field">
+                        <label for="calUrlInput">캘린더 비공개 주소</label>
+                        <input type="password" id="calUrlInput" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" autocomplete="off" />
+                        <div class="field-hint">구글 캘린더 → 설정 → 내 캘린더 → 캘린더 통합에서 복사해요. 회사망에서는 구글이 요청을 막을 수 있어요.</div>
+                    </div>
+                    <div class="notif-row"><span></span><button id="calConnectBtn" class="cancel-btn">주소로 연결</button></div>
+                </details>
+                <div class="notif-row">
+                    <span class="sync-status-text" id="calStatusText"></span>
+                    <button id="calDisconnectBtn" class="cancel-btn">연결 해제</button>
+                </div>
+                <div class="notif-row">
+                    <label class="notif-check"><input type="checkbox" id="autoPlaceOn" /> 매일 아침 할일 자동 배치</label>
+                    <input type="time" id="autoPlaceTime" value="08:30" />
+                </div>
+                <div class="field-hint">회의와 작업 불가 시간을 피해서, 배치 안 된 할일을 목록 순서대로 빈 시간에 넣어요.</div>
+            </div>
             <div class="notif-settings" id="notifSettings">
                 <h3>알림</h3>
                 <div class="notif-row">
@@ -459,7 +487,7 @@
                 </div>
             </div>
             <div class="modal-buttons">
-                <button id="notionConnectBtn" class="confirm-btn">연결</button>
+                <button id="notionConnectBtn" class="confirm-btn">노션 연결</button>
                 <button id="notionImportBtn" class="cancel-btn">JSON 가져오기</button>
                 <button id="notionDisconnectBtn" class="cancel-btn">연결 해제</button>
                 <button id="notionCloseBtn" class="cancel-btn">닫기</button>
