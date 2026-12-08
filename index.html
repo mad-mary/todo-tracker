@@ -434,11 +434,63 @@
             <div class="sync-status-row" id="notionStatusRow" style="display:none;">
                 <span class="sync-status-text" id="notionStatusText"></span>
             </div>
+            <div class="notif-settings" id="notifSettings">
+                <h3>알림</h3>
+                <div class="notif-row">
+                    <label class="notif-check"><input type="checkbox" id="notifWrapOn" /> 퇴근 전 마무리 알림</label>
+                    <input type="time" id="notifWrapTime" value="18:00" />
+                </div>
+                <div class="notif-days" id="notifWrapDays"></div>
+                <div class="notif-row">
+                    <label class="notif-check"><input type="checkbox" id="notifSlotOn" /> 타임라인 배치 시간 알림</label>
+                    <select id="notifSlotLead">
+                        <option value="0">정시에</option>
+                        <option value="5">5분 전</option>
+                        <option value="10">10분 전</option>
+                    </select>
+                </div>
+                <div class="notif-row" id="notifLoginRow">
+                    <label class="notif-check"><input type="checkbox" id="notifLoginOn" /> 맥 로그인 시 자동 실행</label>
+                </div>
+                <div class="field-hint">창을 닫아도 앱은 백그라운드에서 돌면서 알림을 보내요. 완전히 끄려면 ⌘Q를 눌러요.</div>
+                <div class="notif-row">
+                    <button id="notifTestSlot" class="cancel-btn">배치 알림 테스트</button>
+                    <button id="notifTestWrap" class="cancel-btn">마무리 알림 테스트</button>
+                </div>
+            </div>
             <div class="modal-buttons">
                 <button id="notionConnectBtn" class="confirm-btn">연결</button>
                 <button id="notionImportBtn" class="cancel-btn">JSON 가져오기</button>
                 <button id="notionDisconnectBtn" class="cancel-btn">연결 해제</button>
                 <button id="notionCloseBtn" class="cancel-btn">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 오늘 마무리 -->
+    <div id="wrapModal" class="modal">
+        <div class="modal-content wrap-modal">
+            <h2>오늘 마무리</h2>
+            <p class="settings-desc" id="wrapSummary"></p>
+            <div class="wrap-section">
+                <div class="wrap-label">미완료 정리</div>
+                <div id="wrapPendingList" class="wrap-list"></div>
+            </div>
+            <div class="wrap-section">
+                <div class="wrap-label">한 줄 회고 <span class="wrap-sub">매일생각에 저장돼요</span></div>
+                <textarea id="wrapReflection" rows="2" placeholder="오늘 가장 잘한 일, 아쉬운 일"></textarea>
+            </div>
+            <div class="wrap-section">
+                <div class="wrap-label">내일 할일 <span class="wrap-sub" id="wrapTomorrowDate"></span></div>
+                <div class="wrap-add-row">
+                    <input type="text" id="wrapTomorrowInput" placeholder="내일 할일 (예: 기획 리뷰 1h)" autocomplete="off" />
+                    <button id="wrapTomorrowAdd" class="cancel-btn">추가</button>
+                </div>
+                <div id="wrapTomorrowList" class="wrap-list"></div>
+            </div>
+            <div class="modal-buttons">
+                <button id="wrapSaveBtn" class="confirm-btn">마무리</button>
+                <button id="wrapCloseBtn" class="cancel-btn">닫기</button>
             </div>
         </div>
     </div>

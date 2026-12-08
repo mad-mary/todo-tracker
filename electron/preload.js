@@ -9,4 +9,7 @@ contextBridge.exposeInMainWorld('todoCloud', {
   onFlushRequest: (cb) => ipcRenderer.on('cloud:flush', () => cb()),
   flushed: () => ipcRenderer.send('cloud:flushed'),
   onCommand: (cb) => ipcRenderer.on('app:command', (_e, name) => cb(name)),
+  notify: (payload) => ipcRenderer.send('app:notify', payload),
+  onNotificationClick: (cb) => ipcRenderer.on('app:notification-click', (_e, id) => cb(id)),
+  loginItem: (value) => ipcRenderer.invoke('app:login-item', value),
 });

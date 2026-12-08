@@ -3853,3 +3853,35 @@ body { background: var(--bg); letter-spacing: -0.01em; }
 /* 입력창 포커스 */
 input:focus, textarea:focus { outline: none; border-color: var(--green) !important; }
 ::selection { background: #2F4A37; color: var(--text); }
+
+/* ── 알림 설정 ── */
+.notif-settings { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.notif-settings h3 { font-size: 13px; color: var(--text-muted); font-weight: 500; margin: 0; }
+.notif-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notif-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.notif-check input { accent-color: var(--green); }
+.notif-settings input[type="time"], .notif-settings select {
+    background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); padding: 4px 8px; font-size: 12px; font-family: inherit;
+}
+.notif-days { display: flex; gap: 4px; }
+.notif-day { background: transparent; color: var(--text-faint); border: 1px solid var(--border); padding: 3px 8px; font-size: 12px; cursor: pointer; font-family: inherit; }
+.notif-day.on { color: var(--green); border-color: var(--green); }
+.notif-row .cancel-btn { flex: 1; font-size: 12px; }
+
+/* ── 오늘 마무리 ── */
+.wrap-modal { max-width: 560px; width: 92vw; }
+.wrap-section { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.wrap-label { font-size: 12px; color: var(--text-muted); }
+.wrap-sub { color: var(--text-faint); margin-left: 6px; }
+.wrap-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.wrap-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--border); padding: 6px 10px; font-size: 13px; }
+.wrap-item-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.wrap-est { font-size: 11px; color: var(--text-faint); }
+.wrap-seg { display: flex; gap: 2px; flex-shrink: 0; }
+.wrap-seg button { background: transparent; color: var(--text-faint); border: 1px solid var(--border); padding: 2px 8px; font-size: 11px; cursor: pointer; font-family: inherit; }
+.wrap-seg button.on { color: var(--green); border-color: var(--green); }
+.wrap-empty { font-size: 12px; color: var(--text-faint); padding: 6px 0; }
+.wrap-add-row { display: flex; gap: 6px; }
+.wrap-add-row input { flex: 1; background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; font-size: 13px; font-family: inherit; }
+#wrapReflection { background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); padding: 8px 10px; font-size: 13px; font-family: inherit; resize: vertical; }
+.wrap-modal .modal-buttons { margin-top: 20px; }

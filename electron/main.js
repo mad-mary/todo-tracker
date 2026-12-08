@@ -1,6 +1,6 @@
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, nativeImage, Notification } = require('electron');
 const secrets = require('./secrets');
 const { createClient, parsePageId } = require('./notion');
 const { ensureDatabases, checkPage, runSync } = require('./sync');
@@ -138,6 +138,36 @@ function sendCommand(name) {
   if (win && !win.isDestroyed()) win.webContents.send('app:command', name);
 }
 
+function showWindow() {
+  if (!win || win.isDestroyed()) { flushed = false; createWindow(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// 알림은 메인 프로세스에서 띄운다: 창이 숨어 있어도 누르면 창을 띄우고 렌더러에 알려준다
+const liveNotifications = new Set();
+ipcMain.on('app:notify', (_e, { id, title, body }) => {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: false });
+  liveNotifications.add(n);
+  const done = () => liveNotifications.delete(n);
+  n.on('click', () => {
+    done();
+    showWindow();
+    if (win && !win.isDestroyed()) win.webContents.send('app:notification-click', id);
+  });
+  n.on('close', done);
+  n.show();
+});
+
+// 로그인 시 자동 실행
+ipcMain.handle('app:login-item', (_e, value) => {
+  if (!app.isPackaged) return { supported: false, openAtLogin: false };
+  if (typeof value === 'boolean') app.setLoginItemSettings({ openAtLogin: value, openAsHidden: true });
+  return { supported: true, openAtLogin: app.getLoginItemSettings().openAtLogin };
+});
+
 function buildMenu() {
   const cmd = (label, accelerator, name) => ({ label, accelerator, click: () => sendCommand(name) });
   const template = [
@@ -146,7 +176,7 @@ function buildMenu() {
       submenu: [
         { role: 'about', label: 'todo-tracker 정보' },
         { type: 'separator' },
-        cmd('노션 동기화 설정…', 'CmdOrCtrl+,', 'settings'),
+        cmd('설정…', 'CmdOrCtrl+,', 'settings'),
         { type: 'separator' },
         { role: 'hide', label: '가리기' },
         { role: 'hideOthers', label: '다른 앱 가리기' },
@@ -163,6 +193,8 @@ function buildMenu() {
         cmd('이전 날', 'CmdOrCtrl+[', 'prev-day'),
         cmd('다음 날', 'CmdOrCtrl+]', 'next-day'),
         cmd('오늘로', 'CmdOrCtrl+T', 'today'),
+        { type: 'separator' },
+        cmd('오늘 마무리…', 'CmdOrCtrl+Shift+E', 'wrap-up'),
         { type: 'separator' },
         cmd('지금 동기화', 'CmdOrCtrl+R', 'sync'),
       ],
@@ -198,6 +230,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false, // 창을 숨겨도 알림 타이머가 늦어지지 않게
     },
   });
   win.loadFile(path.join(ROOT, 'index.html'));
@@ -221,6 +254,12 @@ function createWindow() {
   // 닫기 전에 아직 안 올린 변경을 노션에 올린다(최대 8초)
   win.on('close', (e) => {
     saveWindowBounds();
+    // 종료(⌘Q)가 아니면 창만 숨기고 백그라운드에서 계속 돈다(알림용)
+    if (!quitting && process.platform === 'darwin' && !process.env.TODO_TRACKER_SMOKE) {
+      e.preventDefault();
+      win.hide();
+      return;
+    }
     if (flushed || process.env.TODO_TRACKER_NO_FLUSH) return;
     e.preventDefault();
     win.webContents.send('cloud:flush');
@@ -269,11 +308,7 @@ app.on('before-quit', () => { quitting = true; });
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
+  app.on('second-instance', () => showWindow());
   app.whenReady().then(() => {
     buildMenu();
     if (process.platform === 'darwin' && !app.isPackaged) {
@@ -281,9 +316,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!icon.isEmpty()) app.dock.setIcon(icon);
     }
     createWindow();
-    app.on('activate', () => {
-      if (!win) { flushed = false; createWindow(); }
-    });
+    app.on('activate', () => showWindow());
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();

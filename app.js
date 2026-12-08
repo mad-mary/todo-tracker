@@ -116,6 +116,274 @@ class TodoTracker {
         this.initTaskHistoryAutocomplete();
         // 처음 열 때 타임라인을 지금 시간으로
         if (this.tbIsToday()) { this.tbScrolledOnce = true; this.tbScrollToNow(); }
+        this.notifInit();
+    }
+
+    // ── 알림: 퇴근 전 마무리 + 타임라인 배치 시간 (데스크톱 앱 전용) ──────────
+
+    notifInit() {
+        const defaults = { wrapOn: true, wrapTime: '18:00', wrapDays: [1, 2, 3, 4, 5], slotOn: true, slotLead: 0 };
+        let saved = {};
+        try { saved = JSON.parse(localStorage.getItem('todoTrackerNotif') || '{}'); } catch {}
+        this.notifSettings = { ...defaults, ...saved };
+        try { this.notifFired = JSON.parse(localStorage.getItem('todoTrackerNotifFired') || '{}'); } catch { this.notifFired = {}; }
+        this.initWrapModal();
+        if (!this.cloud?.notify) {
+            document.getElementById('notifSettings')?.remove();
+            return;
+        }
+        this.cloud.onNotificationClick((id) => this.notifHandleClick(id));
+        this.initNotifSettingsUI();
+        this.notifTick();
+        this.notifTimer = setInterval(() => this.notifTick(), 30000);
+    }
+
+    notifSaveSettings() {
+        localStorage.setItem('todoTrackerNotif', JSON.stringify(this.notifSettings));
+    }
+
+    // 같은 알림은 한 번만. 사흘 지난 기록은 지운다
+    notifSend(id, title, body, force = false) {
+        if (!this.cloud?.notify) return;
+        if (!force) {
+            if (this.notifFired[id]) return;
+            const cutoff = Date.now() - 3 * 86400000;
+            for (const k of Object.keys(this.notifFired)) if (this.notifFired[k] < cutoff) delete this.notifFired[k];
+            this.notifFired[id] = Date.now();
+            localStorage.setItem('todoTrackerNotifFired', JSON.stringify(this.notifFired));
+        }
+        this.cloud.notify({ id, title, body });
+    }
+
+    // 정한 시각부터 10분 안에만 보낸다(잠자기에서 깬 뒤 오래된 알림은 건너뜀)
+    notifTick(now = new Date()) {
+        const WINDOW_MIN = 10;
+        const today = this.formatDate(now);
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        const s = this.notifSettings;
+        const toMin = (hhmm) => { const [h, m] = String(hhmm).split(':').map(Number); return h * 60 + m; };
+        const inWindow = (at) => nowMin >= at && nowMin - at < WINDOW_MIN;
+
+        if (s.slotOn) {
+            for (const t of this.todos[today] || []) {
+                if (!t.scheduledAt || t.completed || t.running) continue;
+                const at = toMin(t.scheduledAt) - (Number(s.slotLead) || 0);
+                if (!inWindow(at)) continue;
+                this.notifSend(`slot|${today}|${t.id}|${t.scheduledAt}`,
+                    `${t.scheduledAt} · ${this.truncate(t.text, 40)}`,
+                    Number(s.slotLead) ? `${s.slotLead}분 뒤 시작이에요. 누르면 바로 시작해요.` : '시작할 시간이에요. 누르면 바로 시작해요.');
+            }
+        }
+
+        if (s.wrapOn && s.wrapDays.includes(now.getDay()) && inWindow(toMin(s.wrapTime))) {
+            const left = (this.todos[today] || []).filter(t => !t.completed).length;
+            this.notifSend(`wrap|${today}`, '오늘 마무리할 시간이에요',
+                left ? `미완료 ${left}개를 정리하고 내일 할일을 적어요.` : '오늘 한 일을 돌아보고 내일 할일을 적어요.');
+        }
+    }
+
+    notifHandleClick(id) {
+        const [kind, date, todoId] = String(id).split('|');
+        if (kind === 'slot') {
+            this.currentDate = date;
+            this.setDateInput();
+            this.switchView('daily');
+            this.render();
+            if (todoId) this.tbStartFromTimeline(Number(todoId));
+        } else if (kind === 'wrap') {
+            this.openWrapModal();
+        }
+    }
+
+    initNotifSettingsUI() {
+        const s = this.notifSettings;
+        const $ = (id) => document.getElementById(id);
+        const save = () => this.notifSaveSettings();
+        $('notifWrapOn').checked = s.wrapOn;
+        $('notifWrapTime').value = s.wrapTime;
+        $('notifSlotOn').checked = s.slotOn;
+        $('notifSlotLead').value = String(s.slotLead);
+        $('notifWrapOn').addEventListener('change', e => { s.wrapOn = e.target.checked; save(); });
+        $('notifWrapTime').addEventListener('change', e => { if (e.target.value) { s.wrapTime = e.target.value; save(); } });
+        $('notifSlotOn').addEventListener('change', e => { s.slotOn = e.target.checked; save(); });
+        $('notifSlotLead').addEventListener('change', e => { s.slotLead = Number(e.target.value); save(); });
+
+        const days = $('notifWrapDays');
+        ['일', '월', '화', '수', '목', '금', '토'].forEach((label, d) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'notif-day' + (s.wrapDays.includes(d) ? ' on' : '');
+            b.textContent = label;
+            b.addEventListener('click', () => {
+                s.wrapDays = s.wrapDays.includes(d) ? s.wrapDays.filter(x => x !== d) : [...s.wrapDays, d].sort();
+                b.classList.toggle('on', s.wrapDays.includes(d));
+                save();
+            });
+            days.appendChild(b);
+        });
+
+        this.cloud.loginItem().then(r => {
+            if (!r.supported) { $('notifLoginRow').style.display = 'none'; return; }
+            $('notifLoginOn').checked = r.openAtLogin;
+        }).catch(() => { $('notifLoginRow').style.display = 'none'; });
+        $('notifLoginOn').addEventListener('change', e => {
+            this.cloud.loginItem(e.target.checked).then(r => { e.target.checked = r.openAtLogin; });
+        });
+
+        $('notifTestSlot').addEventListener('click', () => {
+            const today = this.formatDate(new Date());
+            const t = (this.todos[today] || []).find(x => !x.completed && !x.running);
+            this.notifSend(t ? `slot|${today}|${t.id}` : 'test', `${t?.scheduledAt || '지금'} · ${t ? this.truncate(t.text, 40) : '테스트 알림'}`,
+                '시작할 시간이에요. 누르면 바로 시작해요.', true);
+        });
+        $('notifTestWrap').addEventListener('click', () => {
+            this.notifSend(`wrap|${this.formatDate(new Date())}`, '오늘 마무리할 시간이에요', '미완료를 정리하고 내일 할일을 적어요.', true);
+        });
+    }
+
+    // ── 오늘 마무리 화면 ──────────
+
+    initWrapModal() {
+        this.wrapModal = document.getElementById('wrapModal');
+        if (!this.wrapModal) return;
+        document.getElementById('wrapCloseBtn').addEventListener('click', () => this.closeWrapModal());
+        document.getElementById('wrapSaveBtn').addEventListener('click', () => this.saveWrapModal());
+        document.getElementById('wrapTomorrowAdd').addEventListener('click', () => this.wrapAddTomorrow());
+        document.getElementById('wrapTomorrowInput').addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); this.wrapAddTomorrow(); }
+        });
+        this.wrapModal.addEventListener('click', e => { if (e.target === this.wrapModal) this.closeWrapModal(); });
+    }
+
+    openWrapModal() {
+        if (!this.wrapModal) return;
+        const now = new Date();
+        this.wrapToday = this.formatDate(now);
+        const next = new Date(now); next.setDate(next.getDate() + 1);
+        this.wrapTomorrow = this.formatDate(next);
+        const todos = this.todos[this.wrapToday] || [];
+        const pending = todos.filter(t => !t.completed);
+        const doneCount = todos.length - pending.length;
+        this.wrapChoices = {};
+        pending.forEach(t => { this.wrapChoices[t.id] = 'tomorrow'; });
+
+        document.getElementById('wrapSummary').textContent =
+            `오늘 완료 ${doneCount}개 · 미완료 ${pending.length}개`;
+        document.getElementById('wrapTomorrowDate').textContent = `${next.getMonth() + 1}월 ${next.getDate()}일`;
+        document.getElementById('wrapReflection').value = '';
+        document.getElementById('wrapTomorrowInput').value = '';
+        this.renderWrapPending(pending);
+        this.renderWrapTomorrow();
+        this.wrapModal.classList.add('active');
+    }
+
+    closeWrapModal() {
+        this.wrapModal?.classList.remove('active');
+    }
+
+    renderWrapPending(pending) {
+        const list = document.getElementById('wrapPendingList');
+        list.innerHTML = '';
+        if (!pending.length) {
+            list.innerHTML = '<div class="wrap-empty">미완료 할일이 없어요</div>';
+            return;
+        }
+        const options = [['tomorrow', '내일로'], ['keep', '백로그'], ['delete', '삭제']];
+        pending.forEach(t => {
+            const row = document.createElement('div');
+            row.className = 'wrap-item';
+            const name = document.createElement('span');
+            name.className = 'wrap-item-text';
+            name.textContent = t.text;
+            const seg = document.createElement('div');
+            seg.className = 'wrap-seg';
+            options.forEach(([val, label]) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = label;
+                b.className = this.wrapChoices[t.id] === val ? 'on' : '';
+                b.addEventListener('click', () => {
+                    this.wrapChoices[t.id] = val;
+                    seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+                });
+                seg.appendChild(b);
+            });
+            row.append(name, seg);
+            list.appendChild(row);
+        });
+    }
+
+    renderWrapTomorrow() {
+        const list = document.getElementById('wrapTomorrowList');
+        list.innerHTML = '';
+        (this.todos[this.wrapTomorrow] || []).forEach(t => {
+            const row = document.createElement('div');
+            row.className = 'wrap-item';
+            const name = document.createElement('span');
+            name.className = 'wrap-item-text';
+            name.textContent = t.text;
+            const est = document.createElement('span');
+            est.className = 'wrap-est';
+            est.textContent = t.estimatedMinutes ? this.tbMinToStr(t.estimatedMinutes) : '';
+            row.append(name, est);
+            list.appendChild(row);
+        });
+    }
+
+    wrapAddTomorrow() {
+        const input = document.getElementById('wrapTomorrowInput');
+        let text = input.value.trim();
+        if (!text) return;
+        const parsedMin = this.tbParseTime(text);
+        const stripped = parsedMin > 0 ? this.tbStripTime(text) : text;
+        if (stripped) text = stripped;
+        const todo = {
+            id: Date.now(), text, tags: this.autoAssignTagsFromText(text), memo: '',
+            completed: false, startTime: null, elapsedTime: 0, running: false, onHold: false,
+            holdHistory: [], estimatedMinutes: parsedMin > 0 ? parsedMin : this.tbSelectedMin,
+        };
+        if (!this.todos[this.wrapTomorrow]) this.todos[this.wrapTomorrow] = [];
+        this.todos[this.wrapTomorrow].push(todo);
+        this.saveToLocalStorage();
+        input.value = '';
+        this.renderWrapTomorrow();
+    }
+
+    saveWrapModal() {
+        const today = this.wrapToday;
+        const todos = this.todos[today] || [];
+        for (const [idStr, choice] of Object.entries(this.wrapChoices || {})) {
+            const id = Number(idStr);
+            const idx = todos.findIndex(t => t.id === id);
+            if (idx === -1 || choice === 'keep') continue;
+            const todo = todos[idx];
+            if (todo.running) {
+                todo.elapsedTime += Date.now() - todo.startTime;
+                todo.running = false;
+                todo.startTime = null;
+            }
+            this.stopTimer(id);
+            this.notifiedTasks.delete(id);
+            todos.splice(idx, 1);
+            if (choice === 'tomorrow') {
+                todo.onHold = false;
+                delete todo.scheduledAt; // 배치 시간은 그날 기준이라 내일 다시 정한다
+                if (!this.todos[this.wrapTomorrow]) this.todos[this.wrapTomorrow] = [];
+                this.todos[this.wrapTomorrow].push(todo);
+            }
+        }
+        this.saveToLocalStorage();
+
+        const reflection = document.getElementById('wrapReflection').value.trim();
+        if (reflection) {
+            if (!this.diary[today]) this.diary[today] = [];
+            this.diary[today].unshift({ id: Date.now(), text: reflection, time: new Date().toTimeString().slice(0, 5), source: 'wrap' });
+            this.saveDiary();
+            this.renderDiary();
+            if (this.currentView === 'diary') this.renderDiaryFeed();
+        }
+        this.closeWrapModal();
+        this.render();
     }
 
     requestNotificationPermission() {
@@ -1579,6 +1847,7 @@ class TodoTracker {
         if (name === 'today') { this.switchView('daily'); this.currentDate = this.formatDate(new Date()); this.setDateInput(); return this.render(); }
         if (name === 'sync') return this.cloudSyncNow(true);
         if (name === 'settings') return this.openSettingsModal();
+        if (name === 'wrap-up') return this.openWrapModal();
     }
 
     cloudSnapshot() {
