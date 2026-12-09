@@ -303,6 +303,7 @@ function buildMenu() {
         cmd('오늘로', 'CmdOrCtrl+T', 'today'),
         { type: 'separator' },
         cmd('오늘 마무리…', 'CmdOrCtrl+Shift+E', 'wrap-up'),
+        cmd('집중 화면', 'CmdOrCtrl+Shift+F', 'focus-screen'),
         { type: 'separator' },
         cmd('지금 동기화', 'CmdOrCtrl+R', 'sync'),
       ],

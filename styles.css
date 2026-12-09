@@ -3906,3 +3906,89 @@ html:has(.modal.active) { overflow: hidden; }
 .cal-ical[open] { display: flex; flex-direction: column; gap: 8px; }
 .notif-row button { white-space: nowrap; flex-shrink: 0; }
 #calStatusText { flex: 1; min-width: 0; }
+
+/* ============================================
+   집중 화면(전체화면 타이머)
+   ============================================ */
+.focus-screen {
+    position: fixed; inset: 0; z-index: 3000; display: none;
+    flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: var(--bg); color: var(--text); font-family: var(--mono);
+    padding: 48px 24px 64px;
+}
+.focus-screen.active { display: flex; animation: fsIn .25s ease; }
+@keyframes fsIn { from { opacity: 0; } to { opacity: 1; } }
+.fs-close {
+    position: absolute; top: 20px; right: 24px; background: transparent; border: 1px solid var(--border);
+    color: var(--text-muted); font: 12px var(--mono); padding: 6px 10px; cursor: pointer;
+}
+.fs-close:hover { color: var(--text); border-color: var(--text-muted); }
+.fs-badge {
+    border: 1px solid var(--green); color: var(--green); font-size: 12px; padding: 4px 12px;
+    letter-spacing: 1px; text-transform: none;
+}
+.fs-timer {
+    font-size: clamp(72px, 16vw, 200px); font-weight: 300; line-height: 1; letter-spacing: -4px;
+    font-variant-numeric: tabular-nums; color: var(--text);
+}
+.fs-task {
+    font-size: 18px; color: var(--text); border-bottom: 1px solid var(--text-muted);
+    padding-bottom: 4px; max-width: 70vw; text-align: center; text-transform: none;
+}
+.fs-sub { font-size: 12px; color: var(--text-muted); min-height: 16px; }
+.focus-screen.over .fs-badge { border-color: var(--red); color: var(--red); }
+.focus-screen.over .fs-timer { color: var(--red); }
+.focus-screen[data-state="hold"] .fs-badge { border-color: var(--text-muted); color: var(--text-muted); }
+.focus-screen[data-state="hold"] .fs-timer,
+.focus-screen[data-state="idle"] .fs-timer { color: var(--text-faint); }
+
+/* 컵: 남은 시간만큼 커피가 줄어든다 */
+.fs-cup { position: relative; width: 150px; height: 150px; margin: 18px 0 6px; }
+.fs-mug {
+    position: absolute; left: 20px; bottom: 22px; width: 100px; height: 92px;
+    border: 2px solid var(--text); border-top: none; border-radius: 0 0 26px 26px !important;
+    overflow: hidden;
+}
+.fs-liquid {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 100%;
+    background: repeating-linear-gradient(135deg, var(--green) 0 3px, rgba(124,217,146,.55) 3px 6px);
+    transition: height 1s linear, background .3s;
+}
+.focus-screen.over .fs-liquid { background: var(--red); }
+.focus-screen[data-state="hold"] .fs-liquid,
+.focus-screen[data-state="idle"] .fs-liquid { background: repeating-linear-gradient(135deg, var(--text-faint) 0 3px, transparent 3px 6px); }
+.fs-handle {
+    position: absolute; left: 118px; bottom: 50px; width: 24px; height: 34px;
+    border: 2px solid var(--text); border-left: none; border-radius: 0 16px 16px 0 !important;
+}
+.fs-saucer {
+    position: absolute; left: 0; bottom: 10px; width: 140px; height: 10px;
+    border: 2px solid var(--text); border-radius: 0 0 50% 50% / 0 0 100% 100% !important;
+}
+.fs-steam { position: absolute; left: 36px; top: 0; width: 70px; height: 34px; display: flex; justify-content: space-between; }
+.fs-steam span {
+    width: 2px; height: 26px; background: var(--text-muted); opacity: 0;
+    animation: fsSteam 2.8s ease-in-out infinite;
+}
+.fs-steam span:nth-child(2) { animation-delay: .9s; }
+.fs-steam span:nth-child(3) { animation-delay: 1.8s; }
+@keyframes fsSteam {
+    0% { opacity: 0; transform: translateY(10px) scaleY(.6); }
+    40% { opacity: .7; }
+    100% { opacity: 0; transform: translateY(-14px) scaleY(1.1); }
+}
+.focus-screen[data-state="hold"] .fs-steam,
+.focus-screen[data-state="idle"] .fs-steam { display: none; }
+.fs-actions { display: flex; gap: 10px; margin-top: 10px; }
+.fs-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--text);
+    font: 13px var(--mono); padding: 10px 22px; cursor: pointer; white-space: nowrap;
+}
+.fs-btn:hover { border-color: var(--text-muted); }
+.fs-btn.fs-primary { border-color: var(--green); color: var(--green); }
+.fs-btn.fs-primary:hover { background: var(--green-dim); }
+.fs-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--surface-alt); }
+.fs-progress-bar { height: 100%; width: 0; background: var(--green); transition: width 1s linear; }
+.focus-screen.over .fs-progress-bar { background: var(--red); }
+
+html:has(.focus-screen.active), html:has(.focus-screen.active) body { overflow: hidden; }

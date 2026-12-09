@@ -860,6 +860,7 @@ class TodoTracker {
             if (e.target === this.settingsModal) this.settingsModal.classList.remove('active');
         });
 
+        this.initFocusScreen();
         // Hero button listeners
         if (this.heroHoldBtn) {
             this.heroHoldBtn.addEventListener('click', () => {
@@ -2060,6 +2061,7 @@ class TodoTracker {
         if (name === 'sync') return this.cloudSyncNow(true);
         if (name === 'settings') return this.openSettingsModal();
         if (name === 'wrap-up') return this.openWrapModal();
+        if (name === 'focus-screen') return this.toggleFocusScreen();
     }
 
     cloudSnapshot() {
@@ -2728,7 +2730,125 @@ class TodoTracker {
         this.updateHero();
     }
 
+    // ── 집중 화면(전체화면 타이머) ─────────────────────────────────────────
+    initFocusScreen() {
+        this.fsEl = document.getElementById('focusScreen');
+        if (!this.fsEl) return;
+        this.fsInterval = null;
+        document.getElementById('heroFullBtn')?.addEventListener('click', () => this.openFocusScreen());
+        document.getElementById('fsCloseBtn').addEventListener('click', () => this.closeFocusScreen());
+        // 홀드·완료는 사유 입력 등 다른 창이 뜰 수 있어 집중 화면을 먼저 닫는다
+        document.getElementById('fsHoldBtn').addEventListener('click', () => {
+            const id = this.runningTodoId;
+            this.closeFocusScreen();
+            if (id !== null) this.holdTodo(id);
+        });
+        document.getElementById('fsFinishBtn').addEventListener('click', () => {
+            const t = this.fsCurrent();
+            this.closeFocusScreen();
+            if (t) this.finishTodo(t.id);
+        });
+        document.getElementById('fsResumeBtn').addEventListener('click', () => {
+            const t = this.fsCurrent();
+            if (t && t.onHold) this.resumeTodo(t.id);
+            this.renderFocusScreen();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.target.matches?.('input,textarea,select,[contenteditable]')) return;
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            if (e.key === 'Escape' && this.fsOpen) { e.preventDefault(); this.closeFocusScreen(); }
+            else if ((e.key === 'f' || e.key === 'F') && !document.querySelector('.modal.active')) this.toggleFocusScreen();
+        });
+        // 브라우저·앱 전체화면을 Esc 등으로 빠져나오면 집중 화면도 닫는다
+        document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement && this.fsOpen && this.fsUsedNative) this.closeFocusScreen();
+        });
+    }
+
+    fsCurrent() {
+        const todos = this.getCurrentDateTodos();
+        const running = todos.filter(t => t.running);
+        return running.find(t => t.id === this.runningTodoId) || running[0] || todos.find(t => t.onHold) || null;
+    }
+
+    toggleFocusScreen() { this.fsOpen ? this.closeFocusScreen() : this.openFocusScreen(); }
+
+    openFocusScreen() {
+        if (!this.fsEl || this.fsOpen) return;
+        this.fsOpen = true;
+        this.fsUsedNative = false;
+        this.fsEl.classList.add('active');
+        this.fsEl.setAttribute('aria-hidden', 'false');
+        this.renderFocusScreen();
+        clearInterval(this.fsInterval);
+        this.fsInterval = setInterval(() => this.renderFocusScreen(), 1000);
+        const el = document.documentElement;
+        if (el.requestFullscreen && !document.fullscreenElement) {
+            el.requestFullscreen().then(() => { this.fsUsedNative = true; }).catch(() => {});
+        }
+    }
+
+    closeFocusScreen() {
+        if (!this.fsOpen) return;
+        this.fsOpen = false;
+        clearInterval(this.fsInterval);
+        this.fsInterval = null;
+        this.fsEl.classList.remove('active');
+        this.fsEl.setAttribute('aria-hidden', 'true');
+        if (document.fullscreenElement && this.fsUsedNative) document.exitFullscreen().catch(() => {});
+        this.fsUsedNative = false;
+    }
+
+    renderFocusScreen() {
+        if (!this.fsOpen) return;
+        const $ = (id) => document.getElementById(id);
+        const t = this.fsCurrent();
+        const pad = (n) => String(n).padStart(2, '0');
+        const fmt = (ms) => {
+            const sec = Math.floor(Math.abs(ms) / 1000);
+            const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+            return h ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+        };
+        const state = !t ? 'idle' : t.running ? 'run' : 'hold';
+        this.fsEl.dataset.state = state;
+        $('fsHoldBtn').style.display = state === 'run' ? '' : 'none';
+        $('fsResumeBtn').style.display = state === 'hold' ? '' : 'none';
+        $('fsFinishBtn').style.display = state === 'idle' ? 'none' : '';
+        if (!t) {
+            $('fsBadge').textContent = '대기';
+            $('fsTimer').textContent = '00:00';
+            $('fsTask').textContent = '진행 중인 할일이 없어요';
+            $('fsSub').textContent = '할일을 시작하면 여기에 타이머가 떠요';
+            $('fsLiquid').style.height = '100%';
+            $('fsBar').style.width = '0%';
+            this.fsEl.classList.remove('over');
+            return;
+        }
+        const elapsed = t.elapsedTime + (t.running && t.startTime ? Date.now() - t.startTime : 0);
+        const total = (t.estimatedMinutes || 0) * 60000;
+        const over = total > 0 && elapsed > total;
+        this.fsEl.classList.toggle('over', over);
+        $('fsTask').textContent = t.text;
+        if (total) {
+            const remain = total - elapsed;
+            $('fsTimer').textContent = (over ? '+' : '') + fmt(remain);
+            $('fsSub').textContent = over
+                ? `예상 ${this.tbMinToStr(t.estimatedMinutes)}보다 길어지고 있어요`
+                : `예상 ${this.tbMinToStr(t.estimatedMinutes)} · ${fmt(elapsed)} 지남`;
+            const ratio = Math.min(1, Math.max(0, elapsed / total));
+            $('fsLiquid').style.height = `${(1 - ratio) * 100}%`;
+            $('fsBar').style.width = `${ratio * 100}%`;
+        } else {
+            $('fsTimer').textContent = fmt(elapsed);
+            $('fsSub').textContent = '예상 시간 없이 진행 중';
+            $('fsLiquid').style.height = '100%';
+            $('fsBar').style.width = '0%';
+        }
+        $('fsBadge').textContent = state === 'hold' ? '홀드 중' : over ? '시간 초과' : '집중 중';
+    }
+
     updateHero() {
+        if (this.fsOpen) this.renderFocusScreen();
         if (!this.heroIdle) return;
 
         const todos = this.getCurrentDateTodos();

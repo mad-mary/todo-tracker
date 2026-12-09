@@ -62,6 +62,7 @@
                                 <div class="hero-cd-label" id="heroCdLabel"></div>
                             </div>
                             <div class="hero-actions">
+                                <button class="hero-btn hero-full-btn" id="heroFullBtn" title="집중 화면 (F)">전체화면</button>
                                 <button class="hero-btn hero-hold-btn" id="heroHoldBtn">홀드</button>
                                 <button class="hero-btn hero-finish-btn" id="heroFinishBtn">완료</button>
                             </div>
@@ -572,6 +573,27 @@
                 <button id="cancelHoldBtn" class="cancel-btn">Cancel</button>
             </div>
         </div>
+    </div>
+
+    <!-- 집중 화면(전체화면 타이머) -->
+    <div id="focusScreen" class="focus-screen" aria-hidden="true">
+        <button class="fs-close" id="fsCloseBtn" title="나가기 (Esc)">나가기 esc</button>
+        <div class="fs-badge" id="fsBadge">집중 중</div>
+        <div class="fs-timer" id="fsTimer">00:00</div>
+        <div class="fs-task" id="fsTask">-</div>
+        <div class="fs-sub" id="fsSub"></div>
+        <div class="fs-cup" id="fsCup">
+            <div class="fs-steam"><span></span><span></span><span></span></div>
+            <div class="fs-mug"><div class="fs-liquid" id="fsLiquid"></div></div>
+            <div class="fs-handle"></div>
+            <div class="fs-saucer"></div>
+        </div>
+        <div class="fs-actions">
+            <button class="fs-btn" id="fsHoldBtn">홀드</button>
+            <button class="fs-btn" id="fsResumeBtn">재개</button>
+            <button class="fs-btn fs-primary" id="fsFinishBtn">완료</button>
+        </div>
+        <div class="fs-progress"><div class="fs-progress-bar" id="fsBar"></div></div>
     </div>
 
     <!-- Pomodoro floating widget -->
