@@ -159,6 +159,63 @@ class TodoTracker {
         return moved.length;
     }
 
+    // ── Claude 작업 요약(매일 19시 예약 작업이 받은함에 넣는다) ─────────────
+    async claudeInboxPoll() {
+        if (!this.cloud?.inboxTake || this.claudePolling) return;
+        this.claudePolling = true;
+        try {
+            const files = await this.cloud.inboxTake();
+            if (!files?.length) return;
+            for (const f of files) {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) continue;
+                const id = Number(f.date.replace(/-/g, '')) * 100; // 날짜마다 하나, 다시 받으면 덮어쓴다
+                const time = (f.generatedAt.match(/T(\d{2}:\d{2})/) || [])[1] || '21:00';
+                const entry = {
+                    id, time, source: 'claude', items: f.items,
+                    text: f.items.length ? f.items.map(i => `${i.project}: ${i.summary}`).join('\n') : 'Claude 작업 없음',
+                };
+                const list = (this.diary[f.date] || []).filter(e => e.id !== id);
+                list.unshift(entry);
+                this.diary[f.date] = list;
+            }
+            this.saveDiary();
+            this.renderClaudeLog();
+        } catch (err) {
+            console.warn('Claude 요약 가져오기 실패', err);
+        } finally {
+            this.claudePolling = false;
+        }
+    }
+
+    claudeEntry(date) {
+        return (this.diary[date] || []).find(e => e.source === 'claude') || null;
+    }
+
+    fillClaudeList(ul, entry) {
+        ul.innerHTML = '';
+        for (const it of entry.items || []) {
+            const li = document.createElement('li');
+            const p = document.createElement('span');
+            p.className = 'claude-project';
+            p.textContent = it.project;
+            const s = document.createElement('span');
+            s.className = 'claude-summary';
+            s.textContent = it.summary;
+            li.append(p, s);
+            ul.appendChild(li);
+        }
+    }
+
+    renderClaudeLog() {
+        const fold = document.getElementById('claudeFold');
+        if (!fold) return;
+        const entry = this.claudeEntry(this.currentDate);
+        if (!entry || !(entry.items || []).length) { fold.style.display = 'none'; return; }
+        fold.style.display = '';
+        document.getElementById('claudeFoldSub').textContent = `${entry.items.length}개 프로젝트 · ${entry.time} 정리`;
+        this.fillClaudeList(document.getElementById('claudeLog'), entry);
+    }
+
     carryDays(todo, listDate) {
         if (!todo.firstDate || todo.completed || todo.firstDate >= listDate) return 0;
         const a = new Date(todo.firstDate + 'T00:00:00'), b = new Date(listDate + 'T00:00:00');
@@ -532,6 +589,12 @@ class TodoTracker {
         document.getElementById('wrapTomorrowInput').value = '';
         this.renderWrapPending(pending);
         this.renderWrapTomorrow();
+        const ce = this.claudeEntry(this.wrapToday);
+        const wc = document.getElementById('wrapClaude');
+        if (wc) {
+            wc.style.display = ce && (ce.items || []).length ? '' : 'none';
+            if (ce) this.fillClaudeList(document.getElementById('wrapClaudeLog'), ce);
+        }
         this.wrapModal.classList.add('active');
     }
 
@@ -1061,7 +1124,12 @@ class TodoTracker {
     }
 
     getCurrentDateDiary() {
-        return this.diary[this.currentDate] || [];
+        return this.diaryOwn(this.currentDate);
+    }
+
+    // 매일생각에 보이는 기록(Claude 작업 요약은 할일 탭에 따로 보여준다)
+    diaryOwn(date) {
+        return (this.diary[date] || []).filter(e => e.source !== 'claude');
     }
 
     addDiaryEntry(text, source = 'manual') {
@@ -1117,12 +1185,12 @@ class TodoTracker {
         if (!feedEl) return;
 
         const dates = Object.keys(this.diary)
-            .filter(d => this.diary[d] && this.diary[d].length > 0)
+            .filter(d => this.diaryOwn(d).length > 0)
             .sort((a, b) => b.localeCompare(a));
 
         feedEl.innerHTML = '';
 
-        const totalCount = dates.reduce((sum, d) => sum + (this.diary[d]?.length || 0), 0);
+        const totalCount = dates.reduce((sum, d) => sum + this.diaryOwn(d).length, 0);
         const countEl = document.getElementById('diaryFeedCount');
         if (countEl) countEl.textContent = `${totalCount}개`;
 
@@ -1134,7 +1202,7 @@ class TodoTracker {
         const today = this.formatDate(new Date());
         const yesterday = this.formatDate(new Date(Date.now() - 86400000));
         dates.forEach(date => {
-            const entries = [...this.diary[date]].sort((a, b) => b.id - a.id);
+            const entries = this.diaryOwn(date).sort((a, b) => b.id - a.id);
 
             const group = document.createElement('div');
             group.className = 'diary-feed-group';
@@ -2093,6 +2161,9 @@ class TodoTracker {
         if (this.cloudConnected) await this.cloudSyncNow(true);
         this.carryReady = true;
         this.carryOverBacklog();
+        this.claudeInboxPoll();
+        setInterval(() => this.claudeInboxPoll(), 5 * 60 * 1000);
+        window.addEventListener('focus', () => this.claudeInboxPoll());
         this.syncIntervalTimer = setInterval(() => this.cloudSyncNow(), 90 * 1000);
         window.addEventListener('focus', () => this.cloudSyncNow());
         this.cloud.onCommand?.((name) => this.runCommand(name));
@@ -3233,6 +3304,7 @@ class TodoTracker {
     render() {
         const todos = this.getCurrentDateTodos();
         this.todoList.innerHTML = '';
+        this.renderClaudeLog();
 
         if (todos.length === 0) {
             const emptyState = document.createElement('div');

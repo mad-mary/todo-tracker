@@ -110,6 +110,13 @@
                             </summary>
                             <div class="backlog-list" id="backlogList"></div>
                         </details>
+                        <details class="fold-section claude-fold" id="claudeFold" style="display:none">
+                            <summary>
+                                <span class="fold-title">Claude와 한 일</span>
+                                <span class="fold-sub" id="claudeFoldSub"></span>
+                            </summary>
+                            <ul class="claude-log" id="claudeLog"></ul>
+                        </details>
                     </div>
 
                     <div class="todo-list" id="todoList"></div>
@@ -501,6 +508,10 @@
         <div class="modal-content wrap-modal">
             <h2>오늘 마무리</h2>
             <p class="settings-desc" id="wrapSummary"></p>
+            <div class="wrap-claude" id="wrapClaude" style="display:none">
+                <div class="wrap-claude-title">Claude와 한 일</div>
+                <ul class="claude-log" id="wrapClaudeLog"></ul>
+            </div>
             <div class="wrap-section">
                 <div class="wrap-label">미완료 정리</div>
                 <div id="wrapPendingList" class="wrap-list"></div>

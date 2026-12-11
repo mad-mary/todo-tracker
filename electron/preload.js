@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('todoCloud', {
   notify: (payload) => ipcRenderer.send('app:notify', payload),
   onNotificationClick: (cb) => ipcRenderer.on('app:notification-click', (_e, id) => cb(id)),
   loginItem: (value) => ipcRenderer.invoke('app:login-item', value),
+  inboxTake: () => ipcRenderer.invoke('inbox:take'),
   calStatus: () => ipcRenderer.invoke('cal:status'),
   calConnect: (url) => ipcRenderer.invoke('cal:connect', url),
   calDisconnect: () => ipcRenderer.invoke('cal:disconnect'),

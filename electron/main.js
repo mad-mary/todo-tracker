@@ -270,6 +270,29 @@ ipcMain.handle('cal:events', async (_e, fromIso, toIso, fresh) => {
 });
 
 // 로그인 시 자동 실행
+// Claude 작업 요약 받은함: inbox/claude-YYYY-MM-DD.json 을 읽어 넘기고 done/으로 옮긴다
+ipcMain.handle('inbox:take', async () => {
+  const dir = path.join(dataDir(), 'inbox');
+  const done = path.join(dir, 'done');
+  let names = [];
+  try { names = await fs.promises.readdir(dir); } catch { return []; }
+  const out = [];
+  for (const name of names.filter((n) => /^claude-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort()) {
+    const file = path.join(dir, name);
+    try {
+      const data = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+      const date = name.slice(7, 17);
+      const items = (Array.isArray(data.items) ? data.items : []).slice(0, 20)
+        .map((i) => ({ project: String(i.project || '').slice(0, 60), summary: String(i.summary || '').slice(0, 500) }))
+        .filter((i) => i.project && i.summary);
+      out.push({ date, generatedAt: String(data.generatedAt || ''), items });
+      await fs.promises.mkdir(done, { recursive: true });
+      await fs.promises.rename(file, path.join(done, name));
+    } catch { /* 쓰는 중이거나 깨진 파일은 다음에 다시 본다 */ }
+  }
+  return out;
+});
+
 ipcMain.handle('app:login-item', (_e, value) => {
   if (!app.isPackaged) return { supported: false, openAtLogin: false };
   if (typeof value === 'boolean') app.setLoginItemSettings({ openAtLogin: value, openAsHidden: true });
