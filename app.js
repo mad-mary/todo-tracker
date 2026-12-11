@@ -117,6 +117,52 @@ class TodoTracker {
         // 처음 열 때 타임라인을 지금 시간으로
         if (this.tbIsToday()) { this.tbScrolledOnce = true; this.tbScrollToNow(); }
         this.notifInit();
+        // 로컬 모드는 바로, 노션 모드는 첫 동기화가 끝난 뒤(cloudInit) 밀린 할일을 오늘로 넘긴다
+        if (!this.cloud) this.carryOverBacklog();
+        setInterval(() => this.carryOverIfNewDay(), 60 * 1000);
+        window.addEventListener('focus', () => this.carryOverIfNewDay());
+    }
+
+    // ── 밀린 할일 자동 이월 ─────────────────────────────────────────────────
+    // 최근 7일 안의 미완료 할일을 오늘 맨 위로 옮긴다. 진행 중인 타이머는 건드리지 않는다
+    carryOverIfNewDay() {
+        if (this.cloud && !this.carryReady) return;
+        if (this.carryLastDate !== this.formatDate(new Date())) this.carryOverBacklog();
+    }
+
+    carryOverBacklog() {
+        const CARRY_DAYS = 7;
+        const now = new Date();
+        const today = this.formatDate(now);
+        const from = new Date(now); from.setDate(from.getDate() - CARRY_DAYS);
+        const cutoff = this.formatDate(from);
+        this.carryLastDate = today;
+        const moved = [];
+        for (const date of Object.keys(this.todos).filter(d => d < today && d >= cutoff).sort()) {
+            const list = this.todos[date] || [];
+            for (let i = list.length - 1; i >= 0; i--) {
+                const t = list[i];
+                if (t.completed || t.running) continue;
+                list.splice(i, 1);
+                delete t.scheduledAt; // 배치 시간은 그날 기준이라 오늘 다시 정한다
+                if (!t.firstDate) t.firstDate = date;
+                moved.unshift({ date, t });
+            }
+        }
+        if (!moved.length) return 0;
+        // 오래된 것부터 위에 오도록 날짜순으로 맨 앞에 넣는다
+        moved.sort((a, b) => a.date.localeCompare(b.date));
+        if (!this.todos[today]) this.todos[today] = [];
+        this.todos[today].unshift(...moved.map(m => m.t));
+        this.saveToLocalStorage();
+        this.render();
+        return moved.length;
+    }
+
+    carryDays(todo, listDate) {
+        if (!todo.firstDate || todo.completed || todo.firstDate >= listDate) return 0;
+        const a = new Date(todo.firstDate + 'T00:00:00'), b = new Date(listDate + 'T00:00:00');
+        return Math.round((b - a) / 86400000);
     }
 
     // ── 알림: 퇴근 전 마무리 + 타임라인 배치 시간 (데스크톱 앱 전용) ──────────
@@ -580,6 +626,7 @@ class TodoTracker {
             if (choice === 'tomorrow') {
                 todo.onHold = false;
                 delete todo.scheduledAt; // 배치 시간은 그날 기준이라 내일 다시 정한다
+                if (!todo.firstDate) todo.firstDate = today;
                 if (!this.todos[this.wrapTomorrow]) this.todos[this.wrapTomorrow] = [];
                 this.todos[this.wrapTomorrow].push(todo);
             }
@@ -1729,6 +1776,10 @@ class TodoTracker {
         if (idx === -1) return;
 
         const [todo] = fromList.splice(idx, 1);
+        if (toDate > fromDate) {
+            if (!todo.firstDate) todo.firstDate = fromDate;
+            delete todo.scheduledAt;
+        }
         if (!this.todos[toDate]) this.todos[toDate] = [];
         this.todos[toDate].push(todo);
 
@@ -2039,7 +2090,9 @@ class TodoTracker {
         const st = await this.cloud.status();
         this.cloudConnected = st.connected;
         this.updateSyncDot();
-        if (this.cloudConnected) this.cloudSyncNow(true);
+        if (this.cloudConnected) await this.cloudSyncNow(true);
+        this.carryReady = true;
+        this.carryOverBacklog();
         this.syncIntervalTimer = setInterval(() => this.cloudSyncNow(), 90 * 1000);
         window.addEventListener('focus', () => this.cloudSyncNow());
         this.cloud.onCommand?.((name) => this.runCommand(name));
@@ -2975,6 +3028,15 @@ class TodoTracker {
         text.className = 'todo-text';
         text.textContent = todo.text;
         textWrapper.appendChild(text);
+
+        const carried = this.carryDays(todo, this.currentDate);
+        if (carried > 0) {
+            const cb = document.createElement('span');
+            cb.className = 'carry-badge' + (carried >= 3 ? ' long' : '');
+            cb.textContent = `밀림 ${carried}일`;
+            cb.title = `${todo.firstDate.slice(5).replace('-', '/')}에 만든 할일`;
+            textWrapper.appendChild(cb);
+        }
 
         if (todo.onHold) {
             const holdStatus = document.createElement('span');

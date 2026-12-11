@@ -3992,3 +3992,10 @@ html:has(.modal.active) { overflow: hidden; }
 .focus-screen.over .fs-progress-bar { background: var(--red); }
 
 html:has(.focus-screen.active), html:has(.focus-screen.active) body { overflow: hidden; }
+
+/* 밀린 할일 표시 */
+.carry-badge {
+    margin-left: 8px; font: 11px var(--mono); color: var(--text-muted);
+    border: 1px solid var(--border); padding: 1px 6px; white-space: nowrap; flex-shrink: 0;
+}
+.carry-badge.long { color: var(--red); border-color: rgba(255,107,107,.4); }
